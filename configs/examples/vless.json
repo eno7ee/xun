@@ -1,0 +1,33 @@
+{
+    "log": {
+        "loglevel": "debug"
+    },
+    "inbounds": [
+        {
+            "listen": "127.0.0.1",
+            "port": 10086,
+            "protocol": "vless",
+            "settings": {
+                "clients": [
+                    {
+                        "id": "12345678-1234-1234-1234-123456789abc",
+                        "flow": ""
+                    }
+                ],
+                "decryption": "none"
+            },
+            "streamSettings": {
+                "network": "tcp",
+                "security": "none"
+            },
+            "tag": "vless-in"
+        }
+    ],
+    "outbounds": [
+        {
+            "protocol": "freedom",
+            "settings": {},
+            "tag": "direct"
+        }
+    ]
+}

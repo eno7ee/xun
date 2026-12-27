@@ -1,0 +1,14 @@
+# cargo-audit 基线：本地跑 `cargo audit` 时的豁免清单。
+#
+# 只登记没有可用修复的条目——有修复版本的告警保持判红，才有人去升级。
+# 升级到带修复的版本后删掉对应行。
+
+[advisories]
+ignore = [
+    # rsa 0.9 的 Marvin 时间侧信道；修复在 rsa 0.10，当前只有 RC 版。
+    # 供应链里 rsa 只用于证书公钥验签，不走私钥运算，风险面收窄但仍需换代。
+    "RUSTSEC-2023-0071",
+    # crypto-bigint 0.5 的常数时间缺陷；修复需 elliptic-curve 0.14 换代
+    # （p256/p384/ecdsa 同代数升级）。
+    "RUSTSEC-2026-0387",
+]

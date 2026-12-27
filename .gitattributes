@@ -1,0 +1,10 @@
+# Text files are stored and checked out with LF on every platform, so
+# `cargo fmt --check` compares the same bytes locally and in CI regardless of
+# a contributor's core.autocrlf or core.eol.
+* text=auto eol=lf
+
+# Fuzzer seeds and DER/BIN fixtures are raw bytes: never normalized, never
+# diffed as text.
+fuzz/seeds/** binary
+*.der binary
+*.bin binary

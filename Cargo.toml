@@ -1,0 +1,179 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xray-crypto",
+    "crates/xray-tls",
+    "crates/xray-reality",
+    "crates/xray-transport",
+    "crates/xray-proxy",
+    "crates/xray-vless",
+    "crates/xray-bin",
+]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+# 全树最高的传递依赖要求：aes-gcm 0.11 经 aes 0.9 要求 1.89（其 CLMUL 后端把
+# 记录层 AEAD 提到约两倍吞吐，见 crates/xray-crypto/src/aead.rs）。ci.yml 的
+# msrv job 从这里解析该值并装对应工具链验证（单一事实源，无同步负担）。
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/eno7ee/xun"
+authors = ["XUN contributors"]
+
+# Workspace-wide lint policy. Every crate opts in with `[lints] workspace = true`.
+# `-D warnings` in `scripts/check.sh` turns these into hard gates.
+[workspace.lints.rust]
+# An `unsafe fn` caller must still write an explicit `unsafe` block, so the
+# preconditions stay visible at the call site.
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Every `unsafe` block carries a `// SAFETY:` comment stating why its
+# invariants hold.
+undocumented_unsafe_blocks = "warn"
+
+[workspace.dependencies]
+# Internal crates
+xray-crypto = { path = "crates/xray-crypto" }
+xray-tls = { path = "crates/xray-tls" }
+xray-reality = { path = "crates/xray-reality" }
+xray-transport = { path = "crates/xray-transport" }
+xray-proxy = { path = "crates/xray-proxy" }
+xray-vless = { path = "crates/xray-vless" }
+
+# Async runtime
+tokio = { version = "1.49", features = ["full"] }
+# `rt` gates the `task` module (TaskTracker) used by the proxy's graceful
+# drain; tokio-util enables no features by default.
+tokio-util = { version = "0.7", features = ["rt"] }
+
+# Cryptography - stable versions
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+# `zeroize` on aes-gcm zeroes its ghash_key; the separate `aes` entry below
+# enables `aes/zeroize` so AES round keys are wiped on drop too (ChaCha
+# wipes unconditionally; AES round keys only with this feature).
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+# RustCrypto block cipher, already in the tree via aes-gcm: xray-crypto uses
+# `aes::Aes128` directly for the QUIC sniffer's single-block header-protection
+# mask, and the `zeroize` feature wipes round keys on drop for
+# both consumers.
+aes = { version = "0.9", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = { version = "0.10", features = ["oid"] }
+sha1 = "0.10"
+blake3 = "1"
+rand = "0.8"
+
+# Post-quantum cryptography (ML-KEM-768 for the X25519MLKEM768 hybrid group,
+# ML-DSA-65 for the optional post-quantum certificate signature)
+ml-kem = { version = "0.3", features = ["zeroize", "getrandom"] }
+# ML-DSA-65 via RustCrypto: REALITY mldsa65Seed needs deterministic seed-based
+# keygen (FIPS 204 KeyGen_internal).
+ml-dsa = { version = "0.1", features = ["zeroize"] }
+
+# X.509 证书解析与公钥验签
+x509-cert = { version = "0.2", default-features = false, features = ["std", "pem"] }
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+ecdsa = { version = "0.16", default-features = false, features = ["verifying", "pkcs8", "der"] }
+pkcs8 = { version = "0.10", default-features = false, features = ["alloc"] }
+spki = { version = "0.7", default-features = false, features = ["alloc"] }
+der = { version = "0.7", default-features = false, features = ["alloc"] }
+const-oid = { version = "0.9", default-features = false, features = ["std"] }
+# 内置 Mozilla 根证书集(编译期常量,零运行时 I/O)。传递依赖 rustls-pki-types
+# 是零依赖的 DER 数据类型 crate,不含任何密码学后端。
+webpki-roots = "1.0"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+schemars = "1.2.3"
+jsonschema = { version = "0.64", default-features = false }
+shlex = "1.3.0"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Error handling
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Networking & bytes
+bytes = "1.11"
+memchr = "2.7"
+socket2 = { version = "0.5", features = ["all"] }
+# HTTP/2 (gRPC StatsService wire layer); types via `http` 1.x
+h2 = "0.4"
+http = "1"
+hyper = { version = "1.12", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+
+# Pattern matching
+regex = "1.11"
+
+# Utilities
+base64 = "0.22"
+hex = "0.4"
+# Constant-time comparison of secret material.
+subtle = "2.5"
+async-trait = "0.1"
+zeroize = { version = "1.8", features = ["derive"] }
+parking_lot = "0.12"
+uuid = { version = "1.11", features = ["v4"] }
+
+# Time
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+# Windows control plane: GetProcessMemoryInfo feeds GetSysStats.alloc.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+# CLI & interactive prompts (xray-bin)
+clap = { version = "4.5", features = ["derive"] }
+dialoguer = "0.11"
+console = "0.15"
+
+# Testing
+# Peak-RSS sampling for the real-geo perf harness (xray-bin, test-only).
+libc = "0.2"
+criterion = { version = "0.5", features = ["html_reports", "async_tokio"] }
+dhat = "0.3"
+proptest = "~1.11.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+# Dependencies get no debug info; `*` matches external deps only, not workspace members.
+[profile.dev.package."*"]
+debug = false
+
+[profile.bench]
+lto = true
+codegen-units = 1
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+# 仅用于堆分配归因的剖析构建；交付 profile 不变，门禁不使用它。
+[profile.profiling]
+inherits = "release"
+debug = 1
+strip = false

@@ -1,0 +1,63 @@
+# XUN systemd unit template — REALITY server profile.
+#
+# Template status: authored and reviewed only (the development container has
+# no systemd); load-test on your host before relying on it. Adjust the binary
+# path, the user/group and the config path to your layout, then verify and
+# enable:
+#
+#   install -m 644 xun.service /etc/systemd/system/xun.service
+#   systemd-analyze verify /etc/systemd/system/xun.service
+#   systemctl daemon-reload
+#   systemctl enable --now xun
+#
+# Runs as a dedicated non-root user with no capabilities. Prefer an
+# unprivileged listen port (>=1024, e.g. 8443) in the config; binding a
+# privileged port requires an explicit deployment decision outside this
+# default template, not a default privilege increase.
+#
+# One instance per config file: copy the unit to xun@.service, replace
+# the ExecStart config path with /etc/xun/%i.json and instantiate with
+# `systemctl enable --now xun@server`.
+#
+# No ExecReload: SIGHUP only logs a WARN and is ignored; restart to apply
+# configuration changes.
+#
+# Transparent-gateway profile (docs/deploy/tproxy-gateway.md): uncomment the
+# two CAP_NET_ADMIN lines in [Service]; everything else applies unchanged.
+# The tproxy inbound needs CAP_NET_ADMIN for IP_TRANSPARENT/TPROXY sockets;
+# keep the unit running as a dedicated non-root user.
+
+[Unit]
+Description=XUN proxy service (REALITY server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xun
+Group=xun
+ExecStart=/usr/bin/xun -c /etc/xun/config.json run
+Restart=on-failure
+RestartSec=2
+# Graceful stop: SIGTERM drains in-flight relays for shutdownGracePeriod
+# (default 15s, config key) before XUN force-exits with code 2. The systemd
+# timeout must cover that window.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# Hardening (REALITY server profile needs no capabilities).
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/xun
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# --- transparent-gateway profile additions:
+# CapabilityBoundingSet=CAP_NET_ADMIN
+# AmbientCapabilities=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

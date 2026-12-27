@@ -1,0 +1,389 @@
+name: ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && github.sha || 'shared' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (startsWith(github.ref, 'refs/tags/v') ||
+        (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: 发布版本 '))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      artifact: ${{ steps.promote.outcome == 'success' && steps.promote.outputs.artifact-id || '' }}
+      manifest: ${{ steps.promote.outcome == 'success' && steps.candidate.outputs.manifest || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        shell: python
+        run: |
+          import json, os, re, tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              tag = "v" + tomllib.load(manifest)["workspace"]["package"]["version"]
+          if not re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", tag):
+              raise SystemExit("invalid release version")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
+              raise SystemExit("tag and workspace version differ")
+          if os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF_TYPE"] == "branch":
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+                  subject = json.load(event)["head_commit"]["message"].splitlines()[0]
+              if subject != f"chore: 发布版本 {tag[1:]}":
+                  raise SystemExit("release subject and workspace version differ")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"tag={tag}", file=output)
+      - id: candidate
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-candidate.py >> "$GITHUB_OUTPUT"
+      - id: fetch
+        if: steps.candidate.outcome == 'success' && steps.candidate.outputs.artifact
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run }}
+          merge-multiple: true
+          path: bundle
+      - id: verify
+        if: steps.fetch.outcome == 'success'
+        continue-on-error: true
+        working-directory: bundle
+        shell: bash
+        env:
+          MANIFEST: ${{ steps.candidate.outputs.manifest }}
+        run: |
+          test "$(sha256sum checksums.txt | cut -d' ' -f1)" = "$MANIFEST"
+          ver="${GITHUB_REF_NAME#v}"
+          expected=("xun-${ver}-linux-aarch64" "xun-${ver}-linux-x86_64" "xun-${ver}-macos-aarch64" "xun-${ver}-windows-x86_64.exe")
+          diff <(printf '%s\n' checksums.txt "${expected[@]}" "${expected[@]/%/.sha256}" | sort) <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+          diff checksums.txt <(sha256sum -- "${expected[@]}")
+          for f in "${expected[@]}"; do diff "$f.sha256" <(sha256sum -- "$f"); done
+      - id: promote
+        if: steps.verify.outcome == 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: promoted-${{ github.run_attempt }}
+          path: bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  linux:
+    name: 快门（clippy + rustdoc + nextest）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: 快门、脚本测试、独立进程集成测试与 Compose 配置
+        run: scripts/verify.sh --profile=ci
+
+  msrv:
+    name: MSRV（Cargo.toml 的 rust-version）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      # 版本以 Cargo.toml 为唯一事实源：这里解析出来再安装，升 MSRV 只改一处。
+      - name: 解析 rust-version
+        shell: bash
+        run: |
+          msrv="$(cargo metadata --locked --no-deps --format-version 1 \
+            | python3 -c 'import json, sys; print(next(p["rust_version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "xray-bin"))')"
+          echo "MSRV=$msrv" >> "$GITHUB_ENV"
+          echo "MSRV 工具链：$msrv"
+      - name: 安装 MSRV 工具链
+        run: rustup toolchain install "$MSRV" --profile minimal
+      - name: MSRV 检查
+        run: cargo +"$MSRV" check --locked --workspace --lib --bins
+
+  musl:
+    name: Linux ${{ matrix.machine }} musl 静态构建与测试
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: x86_64
+            runner: ubuntu-24.04
+          - machine: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装原生 musl 工具链
+        run: |
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          rustup target add "${{ matrix.machine }}-unknown-linux-musl"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: musl-${{ matrix.machine }}
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: 校验静态链接并运行传输层与本地代理测试
+        env:
+          TARGET_CC: musl-gcc
+        run: scripts/verify.sh --profile=musl
+
+  windows-test:
+    name: windows-test（原生测试）
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 断言 runner 架构（资产名声明 x86_64）
+        run: &assert_windows_x64 |
+          if ((rustc -vV) -notcontains "host: x86_64-pc-windows-msvc") { throw "expected native MSVC" }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+            Write-Error "资产名声明 x86_64，而 runner 是 $env:PROCESSOR_ARCHITECTURE"
+            exit 1
+          }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-test
+          cache-on-failure: false
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: nextest（与快门同一套口径）
+        shell: bash
+        run: |
+          . scripts/test-groups.sh
+          run_nextest_fast
+
+  windows:
+    name: windows（原生构建）
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 断言 runner 架构（资产名声明 x86_64）
+        run: *assert_windows_x64
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-build
+          cache-on-failure: false
+      - name: release 构建（通用指令集）
+        env:
+          CARGO_ENCODED_RUSTFLAGS: ""
+        shell: bash
+        run: |
+          cargo build --locked --release -p xray-bin
+          ./target/release/xun.exe --version
+      - name: 上传产物
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xun-windows
+          path: target/release/xun.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macos（原生构建 + 测试）
+    runs-on: macos-latest
+    timeout-minutes: 45
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 资产名声明 aarch64（updater 契约）；macos-latest 目前是 Apple Silicon，
+      # 换成 x86_64 镜像的那天要在打包契约上做决定，不能默默发错名。
+      - name: 断言 runner 架构（资产名声明 aarch64）
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx "host: aarch64-apple-darwin"
+          arch="$(uname -m)"
+          if [ "$arch" != "arm64" ]; then
+            echo "::error::资产名声明 aarch64，而 runner 是 ${arch}"
+            exit 1
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: nextest（与快门同一套口径）
+        shell: bash
+        run: |
+          . scripts/test-groups.sh
+          run_nextest_fast
+      - name: release 构建（通用指令集）
+        env:
+          CARGO_ENCODED_RUSTFLAGS: ""
+        shell: bash
+        run: |
+          cargo build --locked --release -p xray-bin
+          ./target/release/xun --version
+      - name: 上传产物
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xun-macos
+          path: target/release/xun
+          if-no-files-found: error
+          retention-days: 14
+
+  release-build:
+    name: Linux ${{ matrix.arch }} 构建与容器验收
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    needs: plan
+    if: needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: test "$(uname -m)" = "${{ matrix.machine }}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        if: matrix.arch == 'arm64'
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: ARM64 原生测试
+        if: matrix.arch == 'arm64'
+        run: |
+          . scripts/test-groups.sh
+          run_nextest_fast
+      - run: scripts/verify.sh --profile=container
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xun-linux-${{ matrix.arch }}
+          path: target/release/xun
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    if: github.event_name == 'push' && needs.plan.result == 'success' && !needs.plan.outputs.artifact
+    needs: [plan, linux, msrv, musl, windows-test, windows, macos, release-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+      manifest: ${{ steps.assets.outputs.manifest }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: xun-*
+          path: dist
+      - name: 规范化三平台资产并校验
+        id: assets
+        shell: bash
+        run: |
+          ver="${TAG#v}"
+          mkdir bundle
+          install -Dm755 dist/xun-linux-arm64/xun "bundle/xun-${ver}-linux-aarch64"
+          install -m755 dist/xun-linux-amd64/xun "bundle/xun-${ver}-linux-x86_64"
+          cp dist/xun-windows/xun.exe "bundle/xun-${ver}-windows-x86_64.exe"
+          cp dist/xun-macos/xun "bundle/xun-${ver}-macos-aarch64"
+          (
+            cd bundle
+            sha256sum -- xun-* > checksums.txt
+            for f in xun-*; do sha256sum "$f" > "${f}.sha256"; done
+          )
+          command -v file >/dev/null
+          scripts/release-preflight.sh "$TAG" --assets-dir="$PWD/bundle"
+          cd bundle
+          echo "manifest=$(sha256sum checksums.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: bundle
+        with:
+          name: release-${{ needs.plan.outputs.tag }}-${{ steps.assets.outputs.manifest }}
+          path: bundle/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
+  release:
+    if: >-
+      github.repository == 'eno7ee/xun' &&
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.artifact && needs.package.result == 'skipped') ||
+       (needs.package.result == 'success' && needs.package.outputs.artifact))
+    needs: [plan, package]
+    permissions:
+      contents: write
+      packages: write
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      artifact: ${{ needs.plan.outputs.artifact || needs.package.outputs.artifact }}
+      manifest: ${{ needs.plan.outputs.manifest || needs.package.outputs.manifest }}

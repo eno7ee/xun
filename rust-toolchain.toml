@@ -1,0 +1,6 @@
+# Toolchain single source of truth: local development and CI resolve to the
+# same version, so gates never drift between the two (the clippy 1.99
+# double_must_use incident was exactly this drift).
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

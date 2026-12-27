@@ -1,0 +1,58 @@
+[package]
+name = "xray-proxy"
+description = "Proxy core implementation for XUN"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+xray-crypto.workspace = true
+xray-reality.workspace = true
+xray-tls.workspace = true
+xray-transport.workspace = true
+xray-vless.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true
+h2.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+base64.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+regex.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+blake3.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
+
+# libc serves the transparent-socket paths on Linux and getrusage-based
+# resident-memory reporting on the other unix targets.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+# start_paused mock time for the accept-backoff tests (M-6).
+tokio = { workspace = true, features = ["test-util"] }
+# Captured-log assertions for the diagnostics field contract (M29).
+tracing-subscriber.workspace = true
+hex.workspace = true
+socket2.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

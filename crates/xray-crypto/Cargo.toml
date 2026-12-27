@@ -1,0 +1,45 @@
+[package]
+name = "xray-crypto"
+description = "Cryptographic primitives for XUN"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+x25519-dalek.workspace = true
+ed25519-dalek.workspace = true
+# Public-key signature verification for X.509 chains and TLS 1.3
+# CertificateVerify (standard TLS client).
+rsa.workspace = true
+p256.workspace = true
+p384.workspace = true
+ecdsa.workspace = true
+der.workspace = true
+# Feature-only reference (crate itself arrives via aes-gcm): enables
+# `aes/zeroize` so AES round keys are wiped on drop.
+aes.workspace = true
+aes-gcm.workspace = true
+chacha20poly1305.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+hex.workspace = true
+ml-kem.workspace = true
+ml-dsa.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "crypto_bench"
+harness = false
+
+[lints]
+workspace = true

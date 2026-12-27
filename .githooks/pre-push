@@ -1,0 +1,51 @@
+#!/usr/bin/env sh
+# Block a push before CI does. Branch pushes run the fast lane; v* tag pushes
+# run the release preflight (tag/version), release build and --version check.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+head="$(git rev-parse HEAD)"
+tags=""
+bad=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in
+    0000000000000000000000000000000000000000) continue ;;
+  esac
+  pushed="$(git rev-parse "${local_sha}^{commit}" 2>/dev/null || true)"
+  if [ "$pushed" != "$head" ]; then
+    bad="$local_ref"
+    continue
+  fi
+  case "$local_ref" in
+    refs/tags/v*) tags="$tags ${local_ref#refs/tags/}" ;;
+  esac
+done
+
+if [ -n "$bad" ]; then
+  echo "pre-push: ${bad} is not at HEAD (${head}); check out the pushed commit first" >&2
+  exit 1
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: working tree is dirty; commit or stash before pushing" >&2
+  exit 1
+fi
+
+receipt_matches() {
+  receipt_tag=$1
+  receipt_file="$(git rev-parse --absolute-git-dir)/xun-release-receipts/$receipt_tag.receipt"
+  [ -f "$receipt_file" ] || return 1
+  scripts/release-receipt.sh verify "$receipt_file" "$head" "$receipt_tag"
+}
+
+if [ -n "$tags" ]; then
+  for tag in $tags; do
+    if receipt_matches "$tag"; then
+      scripts/verify.sh --profile=release-preflight --tag="$tag" || exit 1
+    else
+      scripts/verify.sh --profile=release --tag="$tag" || exit 1
+    fi
+  done
+else
+  scripts/verify.sh --profile=fast || exit 1
+fi

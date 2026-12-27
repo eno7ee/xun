@@ -1,0 +1,48 @@
+{
+  "log": {
+    "loglevel": "debug"
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "udp": false
+      },
+      "tag": "socks-in"
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "127.0.0.1",
+            "port": 10444,
+            "users": [
+              {
+                "id": "12345678-1234-1234-1234-123456789abc",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "fingerprint": "chrome",
+          "serverName": "addons.mozilla.org",
+          "publicKey": "ccqB1Q9JtE1GvJMS6AuhgqlblyZGeFgxY-T1gzDubC4",
+          "shortId": "abcd1234"
+        }
+      },
+      "tag": "vless-reality-out"
+    }
+  ]
+}

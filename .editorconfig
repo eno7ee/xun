@@ -1,0 +1,30 @@
+root = true
+
+# Text sources only. .der/.bin fixtures and .pem materials stay untouched, and
+# .hex goldens keep their generator's "no trailing newline" shape.
+[*.{rs,toml,lock,json,yml,yaml,sh,go,md}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Docs use two trailing spaces for hard line breaks.
+[*.md]
+trim_trailing_whitespace = false
+
+[*.rs]
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# Cargo.toml is the only indented TOML in the tree and uses 4 spaces.
+[*.toml]
+indent_style = space
+indent_size = 4
+
+[*.sh]
+indent_style = space
+indent_size = 4

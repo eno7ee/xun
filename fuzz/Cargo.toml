@@ -1,0 +1,75 @@
+# cargo-fuzz harness crate. Deliberately its own workspace root (not a member
+# of the repo workspace): fuzzing needs nightly + libFuzzer, and the main
+# build must stay on stable without sanitizer machinery. Run via
+# `cargo +nightly fuzz <build|run>` from this directory.
+[package]
+name = "fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bytes = "1"
+xray-crypto = { path = "../crates/xray-crypto" }
+xray-tls = { path = "../crates/xray-tls" }
+xray-transport = { path = "../crates/xray-transport" }
+xray-vless = { path = "../crates/xray-vless" }
+xray-proxy = { path = "../crates/xray-proxy" }
+
+# P0: pre-authentication parsers (client_hello, plain_inbound_heads).
+#
+# T2: post-authentication parsers. These sit behind the REALITY/VLESS auth
+# wall and are lower exposure, but they parse remote-controlled bytes:
+# the proxy also runs as a client toward upstream servers, so a hostile or
+# compromised peer is a realistic authenticated adversary for the VLESS
+# ingress, mux framing, record-decrypt, and X.509 DER paths.
+
+[[bin]]
+name = "vless_ingress"
+path = "fuzz_targets/vless_ingress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mux_frames"
+path = "fuzz_targets/mux_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x509_der"
+path = "fuzz_targets/x509_der.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record_decrypt"
+path = "fuzz_targets/record_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+# P0 targets.
+
+[[bin]]
+name = "client_hello"
+path = "fuzz_targets/client_hello.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plain_inbound_heads"
+path = "fuzz_targets/plain_inbound_heads.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

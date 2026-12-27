@@ -1,0 +1,51 @@
+[package]
+name = "xray-tls"
+description = "TLS message parsing and building for XUN"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+xray-crypto.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+# The standard TLS client drives the handshake over an async stream.
+tokio.workspace = true
+# X.509 certificate parsing and path validation (standard TLS client).
+# The `pem` feature of x509-cert enables DER's PEM reader, used
+# for user-supplied CA certificates.
+x509-cert.workspace = true
+der.workspace = true
+const-oid.workspace = true
+spki.workspace = true
+webpki-roots.workspace = true
+# The standard TLS server signs its CertificateVerify with the key of the
+# configured certificate (inbound TLS termination). Same-generation
+# RustCrypto crates as the client's verification primitives.
+rsa.workspace = true
+p256.workspace = true
+p384.workspace = true
+pkcs8.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
+rand.workspace = true
+tokio = { workspace = true, features = ["full"] }
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "tls_stream_bench"
+harness = false
+
+[lints]
+workspace = true

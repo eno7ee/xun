@@ -1,0 +1,77 @@
+# Rust 构建产物 (最重要)
+/target/
+/dist/
+/config.json
+/config-client.json
+
+# 环境变量文件 (绝对不能提交，包含密钥)
+.env
+!.env.example
+.env.*
+
+# 操作系统生成的临时文件
+.DS_Store
+Thumbs.db
+
+# 编辑器配置 (可选，视团队习惯而定)
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 备份文件
+**/*.rs.bk
+
+# Python 字节码
+__pycache__/
+
+# 如果你不想提交 Cargo.lock，可以取消下面这行的注释
+# (通常建议：开发 Application/服务时提交 Cargo.lock，开发 Library 时忽略)
+# Cargo.lock
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Data directories (contains user data, sessions, etc.)
+data/
+**/data/
+
+
+# Zed 编辑器配置
+.zed/
+
+# 本地计划文件（不纳入版本管理）
+plan/
+
+# xray-core 官方 release 二进制（本地互通测试用，不入库）
+xray-core-bin/
+
+# xray-core 源码浅克隆（版本核对参考，不入库；tag 与 xray-core-bin 版本同步）
+xray-core-src/
+
+# xtls/reality 源码（与 xray-core-src/go.mod 锁定的 revision 同步，不入库）
+reality-src/
+
+# cargo-fuzz 语料与产物（fuzz/ 是独立 workspace，构建产物同样不入库）
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/
+fuzz/target/
+
+**/*.log
+
+# TLA+ 模型与 runner 入库；只有本地检查产物不入库
+tla/out/
+
+/.opencode/
+/opencode.jsonc
+.env
+.env.*
+*.pfx
+*.p12
+*.p8
+/tla/tools/tla2tools.jar
