@@ -1,8 +1,7 @@
 //! Real-world geo asset verification (manual checks against
 //! real geo files).
 //!
-//! Unlike `geo_routing_e2e.rs` (runtime-generated minimal fixtures), these
-//! tests run against the real v2ray-format databases deployments use. All
+//! These tests run against the real v2ray-format databases deployments use. All
 //! tests are `#[ignore]` manual runs; they need
 //! `xray-core-bin/geo-assets/{geosite.dat,geoip.dat}` (override with
 //! `GEO_ASSET_DIR`); the interop test additionally needs the xray-core

@@ -53,23 +53,14 @@ console.workspace = true
 rand.workspace = true
 
 [dev-dependencies]
-# The integration tests speak the TLS wire directly (in-process TLS server
-# and client for the dokodemo MITM chain, and a hand-built ClientHello for
-# the fallback transparency cases). Production code reaches TLS through
-# xray-proxy, so this is a test-only dependency.
 xray-tls.workspace = true
 shlex.workspace = true
 # Regex sample validation for the real-geo verification;
 # mirrors the engine xray-proxy uses so synthesized probes are guaranteed
 # pattern matches before they reach either proxy engine.
 regex.workspace = true
-# Time formatting in the version-range fallback e2e (version_range_fallback.rs).
-chrono.workspace = true
 # Peak-RSS sampling for the real-geo perf harness; test-only.
 libc.workspace = true
-# The in-process DoH test server (dns_doh_e2e) speaks HTTP/2 wire directly.
-h2.workspace = true
-http.workspace = true
 
 [lints]
 workspace = true
