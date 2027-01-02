@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use tracing::{Level, info};
+use tracing::info;
 use tracing_subscriber::FmtSubscriber;
 
 mod capabilities;
@@ -45,7 +45,7 @@ struct Cli {
     #[arg(short, long, global = true, default_value = "config.json")]
     config: PathBuf,
 
-    /// Log level (trace, debug, info, warn, warning, error). Defaults to the
+    /// Log level (trace, debug, info, warn, warning, error, none). Defaults to the
     /// config's `log.loglevel`, else `warning` (xray-core `DefaultLogConfig`).
     #[arg(short, long, global = true, value_name = "LEVEL", value_parser = parse_log_level)]
     log_level: Option<String>,
@@ -238,28 +238,34 @@ pub(crate) fn supports_versioned_output(path: &[&str]) -> bool {
 
 /// Log levels accepted by `--log-level` and offered by the config generator
 /// (`warning` is the config spelling; `warn` is the `tracing` alias).
-pub(crate) const LOG_LEVELS: &[&str] = &["debug", "info", "warning", "error", "trace"];
+pub(crate) const LOG_LEVELS: &[&str] = xray_proxy::config::LOG_LEVELS;
 
 fn parse_log_level(raw: &str) -> std::result::Result<String, String> {
-    let lowered = raw.to_ascii_lowercase();
-    match lowered.as_str() {
-        "trace" | "debug" | "info" | "error" => Ok(lowered),
-        "warn" | "warning" => Ok("warning".to_string()),
-        _ => Err(format!(
-            "invalid log level {raw:?}; possible values: trace, debug, info, warn, warning, error"
-        )),
+    xray_proxy::config::normalize_log_level(raw)
+        .map(str::to_owned)
+        .map_err(|_| {
+            format!(
+                "invalid log level; possible values: {}, warn",
+                LOG_LEVELS.join(", ")
+            )
+        })
+}
+
+fn parse_runtime_log_level(raw: &str) -> Result<tracing_subscriber::filter::LevelFilter> {
+    let normalized = xray_proxy::config::normalize_log_level(raw).map_err(anyhow::Error::msg)?;
+    match normalized {
+        "trace" => Ok(tracing_subscriber::filter::LevelFilter::TRACE),
+        "debug" => Ok(tracing_subscriber::filter::LevelFilter::DEBUG),
+        "info" => Ok(tracing_subscriber::filter::LevelFilter::INFO),
+        "warning" => Ok(tracing_subscriber::filter::LevelFilter::WARN),
+        "error" => Ok(tracing_subscriber::filter::LevelFilter::ERROR),
+        "none" => Ok(tracing_subscriber::filter::LevelFilter::OFF),
+        _ => unreachable!("normalize_log_level returned an unknown level"),
     }
 }
 
 fn setup_logging(level: &str) -> Result<()> {
-    let level = match level.to_lowercase().as_str() {
-        "trace" => Level::TRACE,
-        "debug" => Level::DEBUG,
-        "info" => Level::INFO,
-        "warn" | "warning" => Level::WARN,
-        "error" => Level::ERROR,
-        _ => Level::WARN,
-    };
+    let level = parse_runtime_log_level(level)?;
 
     let ansi = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let subscriber = FmtSubscriber::builder()
@@ -279,19 +285,15 @@ fn setup_logging(level: &str) -> Result<()> {
 }
 
 /// Effective log level for the subscriber: explicit `--log-level` wins;
-/// otherwise the loaded config's `log.loglevel`; otherwise the default
-/// `warning`.
+/// otherwise the loaded config's `log.loglevel`; otherwise the
+/// shared `warning` default.
 fn resolve_log_level<'a>(
     cli_level: Option<&'a str>,
     config: Option<&'a config::Config>,
 ) -> &'a str {
-    if let Some(level) = cli_level {
-        return level;
-    }
-    config
-        .map(|config| config.log.loglevel.as_str())
-        .filter(|level| !level.is_empty())
-        .unwrap_or("warning")
+    cli_level
+        .or_else(|| config.map(|config| config.log.loglevel.as_str()))
+        .unwrap_or(xray_proxy::config::DEFAULT_LOG_LEVEL)
 }
 
 fn print_banner() {
@@ -382,6 +384,37 @@ where
     runtime.block_on(future)
 }
 
+fn argument_diagnostic(error: &clap::Error) -> serde_json::Value {
+    use clap::CommandFactory;
+    use clap::error::{ContextKind, ContextValue};
+    let mut help = String::from("xun");
+    if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
+        let root = Cli::command();
+        let mut command = &root;
+        for word in usage.to_string().split_whitespace().skip(2) {
+            let Some(child) = command.find_subcommand(word) else {
+                break;
+            };
+            help.push(' ');
+            help.push_str(child.get_name());
+            command = child;
+        }
+    }
+    let mut report = serde_json::json!({
+        "error": format!("invalid arguments; see {help} --help"),
+        "help_command": format!("{help} --help")
+    });
+    if let Some(ContextValue::String(flag)) = error.get(ContextKind::SuggestedArg)
+        && flag.starts_with("--")
+        && flag[2..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        report["hint"] = format!("Try {flag}").into();
+    }
+    report
+}
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -396,7 +429,7 @@ fn main() -> ExitCode {
                 "{}",
                 machine::report(
                     "cli",
-                    serde_json::json!({"error":"invalid arguments; see xun --help"}),
+                    argument_diagnostic(&error),
                     Some(machine::INVALID_ARGUMENTS)
                 )
             );
@@ -556,5 +589,27 @@ mod tests {
         assert_eq!(resolve_log_level(None, None), "warning");
         let default = config::Config::from_json("{}").expect("parse default config");
         assert_eq!(resolve_log_level(None, Some(&default)), "warning");
+    }
+
+    #[test]
+    fn log_level_parsing_aligns_cli_config_and_runtime() {
+        for raw in ["trace", "debug", "info", "warning", "warn", "error", "none"] {
+            let normalized = parse_log_level(raw).expect("valid level");
+            assert_eq!(
+                parse_runtime_log_level(raw).unwrap(),
+                parse_runtime_log_level(&normalized).unwrap()
+            );
+        }
+        assert_eq!(parse_log_level("NONE").unwrap(), "none");
+        assert_eq!(
+            parse_runtime_log_level("none").unwrap(),
+            tracing_subscriber::filter::LevelFilter::OFF
+        );
+        assert_eq!(
+            parse_runtime_log_level("warning").unwrap(),
+            tracing_subscriber::filter::LevelFilter::WARN
+        );
+        assert!(parse_log_level("verbose").is_err());
+        assert!(parse_runtime_log_level("verbose").is_err());
     }
 }

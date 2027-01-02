@@ -182,12 +182,13 @@ fn capabilities_command_introspects_arguments_and_nested_subcommands() {
     let choices = log_level["possible_values"]
         .as_array()
         .expect("log level candidates");
-    for candidate in ["trace", "debug", "info", "warning", "error"] {
+    for candidate in ["trace", "debug", "info", "warning", "error", "none", "warn"] {
         assert!(
             choices.iter().any(|choice| choice == candidate),
             "missing {candidate}: {choices:?}"
         );
     }
+    assert_eq!(choices.len(), 7, "{choices:?}");
 
     let json_v1 = arguments
         .iter()
@@ -396,8 +397,8 @@ fn genkey_rejects_empty_key_input() {
 }
 
 #[test]
-fn global_log_level_accepts_trace_and_warn_and_rejects_invalid() {
-    for level in ["trace", "debug", "info", "warn", "warning", "error"] {
+fn global_log_level_accepts_all_levels_including_none_and_rejects_invalid() {
+    for level in ["trace", "debug", "info", "warn", "warning", "error", "none"] {
         let output = run(&["--log-level", level, "version"]);
         assert!(
             output.status.success(),
@@ -511,7 +512,7 @@ fn missing_config_error_includes_generation_hint() {
         stderr.to_ascii_lowercase().contains("not found"),
         "{stderr}"
     );
-    assert!(stderr.contains("genconfig -i -o"), "{stderr}");
+    assert!(stderr.contains("genconfig --help"), "{stderr}");
     assert!(stderr.contains("--help"), "{stderr}");
     let quoted = format!("\"{}\"", path_str(&missing));
     assert!(stderr.contains(&quoted), "{stderr}");
@@ -521,9 +522,25 @@ fn missing_config_error_includes_generation_hint() {
     let verdict: Value = serde_json::from_slice(&json.stdout).expect("validate JSON");
     assert_eq!(verdict["valid"], false);
     let message = verdict["issues"][0]["message"].as_str().unwrap_or("");
-    assert!(message.contains("genconfig -i -o"), "{message}");
+    assert!(message.contains("genconfig --help"), "{message}");
     assert!(message.contains("--help"), "{message}");
     assert!(message.contains(&quoted), "{message}");
+    for command in ["genconfig", "import"] {
+        assert!(message.contains(&format!("xun {command} --help")));
+        assert!(run(&[command, "--help"]).status.success());
+    }
+    let valid = dir.write("existing.json", valid_config());
+    assert!(run(&["-c", path_str(&valid), "validate"]).status.success());
+}
+
+#[test]
+fn versioned_argument_hint_suggests_only_the_public_flag() {
+    let output = run(&["--json-v1", "validate", "--strcit=private-value"]);
+    assert_eq!(output.status.code(), Some(2));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["hint"], "Try --strict");
+    assert_eq!(report["help_command"], "xun validate --help");
+    assert!(!report.to_string().contains("private-value"));
 }
 
 #[test]
@@ -636,7 +653,7 @@ fn config_show_missing_file_json_fails_with_parseable_error() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("show error JSON");
     let message = value["error"].as_str().expect("error field");
     assert!(message.contains("no such config.json"), "{message}");
-    assert!(message.contains("genconfig -i -o"), "{message}");
+    assert!(message.contains("genconfig --help"), "{message}");
     assert!(message.contains("--help"), "{message}");
 }
 
@@ -669,7 +686,7 @@ fn doctor_json_missing_config_reports_guidance() {
     assert!(
         suggestions.iter().any(|item| {
             let text = item.as_str().unwrap_or("");
-            text.contains("genconfig -i -o") && text.contains("--help")
+            text.contains("genconfig --help") && text.contains("import --help")
         }),
         "{suggestions:?}"
     );
@@ -799,6 +816,137 @@ fn genconfig_uses_global_log_level() {
         serde_json::from_str(&fs::read_to_string(&warn_path).expect("read generated config"))
             .expect("generated JSON");
     assert_eq!(generated["log"]["loglevel"], "warning");
+
+    let none_path = dir.join("generated-none.json");
+    let none = run(&[
+        "--log-level",
+        "none",
+        "genconfig",
+        "--port",
+        "18445",
+        "--dest",
+        "www.apple.com:443",
+        "--server-names",
+        "www.apple.com",
+        "--output",
+        path_str(&none_path),
+    ]);
+    assert!(
+        none.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&none.stderr)
+    );
+    let generated: Value =
+        serde_json::from_str(&fs::read_to_string(&none_path).expect("read generated config"))
+            .expect("generated JSON");
+    assert_eq!(generated["log"]["loglevel"], "none");
+}
+
+#[test]
+fn log_level_config_values_share_validation_and_defaults() {
+    let dir = TempDir::new("config-log-level");
+    for value in ["debug", "warn", "none", "NONE", "verbose"] {
+        let config = valid_config().replace("\"warning\"", &format!("\"{value}\""));
+        let path = dir.write("config.json", &config);
+        let validate = run(&["-c", path_str(&path), "validate", "--json"]);
+        let verdict: Value =
+            serde_json::from_slice(&validate.stdout).expect("validate JSON verdict");
+        assert_eq!(
+            validate.status.success(),
+            value != "verbose",
+            "{value}: {verdict}"
+        );
+        assert_eq!(verdict["valid"], value != "verbose", "{value}: {verdict}");
+        if value == "verbose" {
+            assert!(
+                verdict["issues"]
+                    .as_array()
+                    .expect("issues")
+                    .iter()
+                    .any(|issue| issue["path"] == "log.loglevel"),
+                "{value}: {verdict}"
+            );
+            let strict_validate = run(&["-c", path_str(&path), "validate", "--strict", "--json"]);
+            assert!(!strict_validate.status.success(), "{value}");
+            let strict_verdict: Value =
+                serde_json::from_slice(&strict_validate.stdout).expect("strict JSON verdict");
+            assert_eq!(strict_verdict["valid"], false, "{value}: {strict_verdict}");
+            let doctor = run(&["-c", path_str(&path), "doctor", "--json"]);
+            assert!(!doctor.status.success(), "{value}");
+            let doctor_report: Value = serde_json::from_slice(&doctor.stdout).expect("doctor JSON");
+            assert_eq!(doctor_report["valid"], false, "{value}");
+        } else {
+            let strict_validate = run(&["-c", path_str(&path), "validate", "--strict", "--json"]);
+            assert!(
+                strict_validate.status.success(),
+                "{value}: {}",
+                String::from_utf8_lossy(&strict_validate.stderr)
+            );
+            let show = run(&["-c", path_str(&path), "config", "show", "--json"]);
+            assert!(
+                show.status.success(),
+                "{value}: {}",
+                String::from_utf8_lossy(&show.stderr)
+            );
+            let shown: Value = serde_json::from_slice(&show.stdout).expect("show JSON");
+            assert_eq!(shown["valid"], true, "{value}: {shown}");
+            let lowered = value.to_ascii_lowercase();
+            let normalized = match lowered.as_str() {
+                "warn" => "warning",
+                _ => lowered.as_str(),
+            };
+            assert_eq!(
+                shown["config"]["log"]["loglevel"], normalized,
+                "{value}: {shown}"
+            );
+        }
+    }
+
+    let missing_log = valid_config().replace("\"log\": {\"loglevel\": \"warning\"},", "");
+    let missing_path = dir.write("missing-log.json", &missing_log);
+    let validate = run(&[
+        "-c",
+        path_str(&missing_path),
+        "validate",
+        "--strict",
+        "--json",
+    ]);
+    assert!(
+        validate.status.success(),
+        "{}",
+        String::from_utf8_lossy(&validate.stderr)
+    );
+    let show = run(&["-c", path_str(&missing_path), "config", "show", "--json"]);
+    let shown: Value = serde_json::from_slice(&show.stdout).expect("default show JSON");
+    assert_eq!(shown["config"]["log"]["loglevel"], "warning");
+    assert_eq!(shown["sources"]["log.loglevel"], "default");
+
+    let warn_config = valid_config().replace("\"warning\"", "\"warn\"");
+    let warn_path = dir.write("warn-log.json", &warn_config);
+    let validate = run(&[
+        "-c",
+        path_str(&warn_path),
+        "validate",
+        "--strict",
+        "--compat",
+        "--json",
+    ]);
+    assert!(validate.status.success());
+    let verdict: Value = serde_json::from_slice(&validate.stdout).expect("warn validate JSON");
+    assert_eq!(verdict["valid"], true);
+
+    for invalid in [
+        "{\"log\":{\"loglevel\":\"\"},\"inbounds\":[{\"protocol\":\"socks\",\"port\":0}],\"outbounds\":[{\"protocol\":\"freedom\"}]}",
+        "{\"log\":{\"loglevel\":\" verbose \"},\"inbounds\":[{\"protocol\":\"socks\",\"port\":0}],\"outbounds\":[{\"protocol\":\"freedom\"}]}",
+        "{\"log\":{\"loglevel\":42},\"inbounds\":[{\"protocol\":\"socks\",\"port\":0}],\"outbounds\":[{\"protocol\":\"freedom\"}]}",
+    ] {
+        let path = dir.write("invalid-log.json", invalid);
+        let validate = run(&["-c", path_str(&path), "validate", "--strict", "--json"]);
+        assert!(!validate.status.success(), "{invalid}");
+        let verdict: Value =
+            serde_json::from_slice(&validate.stdout).expect("invalid validate JSON");
+        assert_eq!(verdict["valid"], false, "{invalid}");
+    }
 }
 
 #[test]
@@ -940,6 +1088,7 @@ fn versioned_errors_keep_command_and_safe_classified_root_cause() {
         serde_json::from_slice(&missing_explain.stdout).expect("explain error JSON");
     assert_eq!(report["command"], "cli");
     assert_eq!(report["error_code"], "invalid_arguments");
+    assert_eq!(report["help_command"], "xun explain --help");
     let message = report["error"].as_str().unwrap_or_default();
     assert!(message.contains("invalid arguments"), "{message}");
     assert!(!message.contains("\nCaused by"), "{message}");

@@ -29,10 +29,10 @@
 | `--to <host:port>` | ✅ | 目标；域名或 IPv4/IPv6 字面量 + 端口 |
 | `--inbound <tag>` | – | 入站 tag；缺省取配置首个入站，未知 tag 报错并列出可用 tags |
 | `--network <tcp\|udp>` | – | 默认 `tcp` |
-| `--source <ip:port>` | – | 来源（sourcePort 维度；缺省视为未知，source-port 规则判不命中） |
+| `--source <ip:port>` | – | 来源（sourcePort 维度；缺省视为未知，实际评估到该维度时判不命中并标注 assumption） |
 | `--protocol <name>` | – | 假设嗅探到的协议（喂 `protocol` 维度）；**标注为假设** |
 | `--sniff-domain <domain>` | – | 假设嗅探改写后的路由视图域名（`routeOnly` 语义：拨号视图仍是 `--to`）；**标注为假设** |
-| `--resolve` | – | 真实调用 DnsResolver（声明副作用：发起网络查询）；**缺省 no-resolve**（纯假设模式，无副作用） |
+| `--resolve` | – | 允许在规则需要且已配置解析器时调用 DnsResolver，可能发起网络查询；**缺省 no-resolve**（纯假设模式，无副作用） |
 | `--json` | – | 机器可读输出；缺省人类可读文本 |
 
 嗅探前提的诚实处理：入站启用了嗅探而用户未给 `--protocol`/`--sniff-domain` 时，输出明确标注「假设无嗅探命中」——运行中的服务器可能嗅探改写后走出站 Y，本地静态解释只对「无命中」前提负责。
@@ -51,9 +51,9 @@
 | DNS 解析 | 真实查询；成功 → 前提确定（列出 IPs）；失败/空 → 标注失败原因 | 不解析；涉及 IP 维度 × 域名目标时标注「基于假设：域名未解析（IP 规则按空集评估）」 |
 | 嗅探 | – | `--protocol`/`--sniff-domain` 显式假设（标注）；未给且入站启用嗅探 → 标注「假设无嗅探命中」 |
 | balancer | – | `Random`：不 pick，列候选并标注「不可复现，运行期任选其一」；`RoundRobin`：给出 fresh-instance 首 pick（index 0）并标注「运行实例的轮转游标可能已前进，此处为首次选择」 |
-| `AsIs` 策略 | – | 无解析前提，规则走一遍即结论，definitive |
+| `AsIs` 策略 | – | 无解析前提，规则只走一遍；其他假设仍影响确定性 |
 
-整体 `certainty: definitive | assumption`：任一前提为假设即整体 assumption，notes 列出全部假设项。
+整体 `certainty: definitive | assumption`：任一前提为假设即整体 assumption，notes 列出全部假设项。`--resolve` 下，无需解析时省略 `dns.resolved`，`dns.error` 为 `null`；需要解析但未配置解析器时也省略地址，错误为 `resolver_not_configured`。解析后没有匹配地址时地址列表为空；若查询出现失败且未取得可用地址，错误为 `lookup_failed`。
 
 ### 2.4 输出面
 

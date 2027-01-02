@@ -543,8 +543,14 @@ impl Config {
     ) -> Result<CompiledConfig, Vec<(String, ProxyError)>> {
         let mut failures = Vec::new();
 
+        if let Err(error) = self.effective_log_level() {
+            failures.push(("log.loglevel".into(), ProxyError::Config(error.into())));
+            if !collect_issues {
+                return Err(failures);
+            }
+        }
         let structural = self
-            .validate()
+            .validate_endpoints()
             .map_err(|error| ProxyError::Config(error.to_string()))
             .and_then(|()| {
                 crate::config::validate_inbound_tags(
@@ -1082,13 +1088,16 @@ fn compile_clients(inbound: &InboundConfig, protocol: InboundProtocol) -> ProxyR
     Ok(table)
 }
 
-/// Reject duplicate listen targets across inbounds and the control-plane API.
+/// Reject overlapping listen targets across inbounds and the control-plane API.
 ///
-/// TCP and UDP listeners are tracked independently; port 0 is ephemeral and
-/// never conflicts, and Unix socket paths are compared verbatim.
+/// TCP and UDP listeners are tracked independently, with wildcard addresses
+/// matching every concrete address in the same family. Explicit IPv6 dual
+/// stack also covers IPv4 wildcard binds; omitted `v6only` keeps the OS
+/// default out of static cross-family checks. Port 0 is ephemeral and never
+/// conflicts, and Unix socket paths are compared verbatim.
 fn validate_listen_conflicts(config: &Config) -> Result<(), String> {
-    let mut tcp: HashMap<SocketAddr, usize> = HashMap::new();
-    let mut udp: HashMap<SocketAddr, usize> = HashMap::new();
+    let mut tcp = ListenClaims::default();
+    let mut udp = ListenClaims::default();
     let mut unix: HashMap<&str, usize> = HashMap::new();
 
     for (index, inbound) in config.inbounds.iter().enumerate() {
@@ -1124,15 +1133,21 @@ fn validate_listen_conflicts(config: &Config) -> Result<(), String> {
             }
             _ => (true, false),
         };
-        if binds_tcp && let Some(first) = tcp.insert(addr, index) {
-            return Err(format!(
-                "duplicate TCP listen address {addr} at inbounds[{first}] and inbounds[{index}]"
-            ));
+        if binds_tcp {
+            tcp.claim(addr, index, "TCP")?;
+            if addr.ip() == std::net::Ipv6Addr::UNSPECIFIED
+                && protocol != InboundProtocol::DokodemoDoor
+                && inbound
+                    .stream_settings
+                    .as_ref()
+                    .and_then(|s| s.sockopt)
+                    .is_some_and(|s| !s.v6only)
+            {
+                tcp.claim(SocketAddr::from(([0; 4], addr.port())), index, "TCP")?;
+            }
         }
-        if binds_udp && let Some(first) = udp.insert(addr, index) {
-            return Err(format!(
-                "duplicate UDP listen address {addr} at inbounds[{first}] and inbounds[{index}]"
-            ));
+        if binds_udp {
+            udp.claim(addr, index, "UDP")?;
         }
     }
 
@@ -1142,14 +1157,55 @@ fn validate_listen_conflicts(config: &Config) -> Result<(), String> {
             .parse()
             .map_err(|e| format!("invalid api.listen {}: {e}", api.listen))?;
         if addr.port() != 0
-            && let Some(&index) = tcp.get(&addr)
+            && let Some(first) = tcp.conflict(addr)
         {
             return Err(format!(
-                "api.listen {addr} conflicts with TCP listen address at inbounds[{index}]"
+                "api.listen {addr} conflicts with TCP listen address at inbounds[{first}]"
             ));
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct ListenClaims {
+    exact: HashMap<SocketAddr, usize>,
+    first_by_family: HashMap<(u16, bool), usize>,
+}
+
+impl ListenClaims {
+    fn conflict(&self, addr: SocketAddr) -> Option<usize> {
+        let ip = addr.ip().to_canonical();
+        if ip.is_unspecified() {
+            return self
+                .first_by_family
+                .get(&(addr.port(), ip.is_ipv4()))
+                .copied();
+        }
+        let wildcard = if ip.is_ipv4() {
+            SocketAddr::from(([0; 4], addr.port()))
+        } else {
+            SocketAddr::from(([0; 16], addr.port()))
+        };
+        self.exact
+            .get(&SocketAddr::new(ip, addr.port()))
+            .or_else(|| self.exact.get(&wildcard))
+            .copied()
+    }
+
+    fn claim(&mut self, addr: SocketAddr, index: usize, transport: &str) -> Result<(), String> {
+        if let Some(first) = self.conflict(addr) {
+            return Err(format!(
+                "duplicate {transport} listen address {addr} at inbounds[{first}] and inbounds[{index}]"
+            ));
+        }
+        let ip = addr.ip().to_canonical();
+        self.first_by_family
+            .entry((addr.port(), ip.is_ipv4()))
+            .or_insert(index);
+        self.exact.insert(SocketAddr::new(ip, addr.port()), index);
+        Ok(())
+    }
 }
 
 /// Compile the REALITY half of a VLESS inbound.

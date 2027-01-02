@@ -533,7 +533,7 @@ KeyShare 扩展 (X25519MLKEM768):
 
 ## 7. VLESS UDP 关联与数据报分帧
 
-> 依据：`crates/xray-vless/tests/golden_vectors.rs::golden_udp_datagrams`（pinned core 采集的 command=2 头与两条长度前缀数据报）；端到端 UDP 往返 NOT-RUN（当前树无该 e2e）。实现见 `crates/xray-vless/src/udp.rs`。
+> 依据：`crates/xray-vless/tests/golden_vectors.rs::golden_udp_datagrams`（pinned core 采集的 command=2 头与两条长度前缀数据报）；本地端到端往返见 `crates/xray-bin/tests/udp_datagram.rs`。实现见 `crates/xray-vless/src/udp.rs`。
 
 ### 7.1 关联建立
 
