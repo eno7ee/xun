@@ -191,6 +191,16 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         self.assertEqual(report["error_code"], "TESTS_FAILED")
         self.assertEqual(report["tests"], {"passed": 2, "failed": 1, "skipped": 0})
 
+    def test_fuzz_harness_is_checked_by_fast_and_reports_its_own_failure(self):
+        self.verify()
+        self.assertIn("check --locked --manifest-path fuzz/Cargo.toml --bins", self.trace.read_text())
+        for option in ([], ["--crate=xray-reality"]):
+            with self.subTest(option=option):
+                report = self.verify(*option, CARGO_FAIL_MATCH="--manifest-path fuzz/Cargo.toml", ok=False)
+                self.assertEqual(report["fast"], "FAIL")
+                self.assertEqual(report["failed_step"], "fuzz_harness")
+                self.assertEqual(report["error_code"], "FUZZ_HARNESS_FAILED")
+
     def test_crate_fast_keeps_workspace_exclusions_and_bin_manifest(self):
         report = self.verify("--crate=xray-reality")
         self.assertEqual(report["scope"], "crate")

@@ -62,7 +62,7 @@ Usage: scripts/verify.sh [--profile=fast|ci|full|perf|release|release-preflight|
        scripts/verify.sh --doctor [--profile=<name>] [--json]
        scripts/verify.sh --matrix [--results=<file>] [--json]
 
-  fast     hygiene (ratchet/smells/revision records/doc refs) + fmt + clippy/rustdoc -D warnings + nextest fast lane
+  fast     hygiene (ratchet/smells/revision records/doc refs) + fmt + clippy/rustdoc -D warnings + fuzz harness check + nextest fast lane
   ci       local Linux extended gate: fast + script tests + standalone tests + compose config
   full     fast + scripts/check-interop.sh --on-missing-asset=fail (pinned version from docs/06-compatibility.md)
   perf     fast + resource gates (integer e2e assertions; missing assets skip the layer)
@@ -384,6 +384,10 @@ set_failure() {
   fi
 }
 
+run_fuzz_check() {
+  cargo check --locked --manifest-path fuzz/Cargo.toml --bins
+}
+
 # Every step needs an explicit status check: errexit is disabled inside a
 # function invoked as an `if` condition, so a failed step would otherwise be
 # masked by the next one.
@@ -404,6 +408,10 @@ run_fast() {
       set_failure fast clippy CLIPPY_FAILED
       return 1
     fi
+    if ! run_fuzz_check; then
+      set_failure fast fuzz_harness FUZZ_HARNESS_FAILED
+      return 1
+    fi
     if ! RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p "$CRATE"; then
       set_failure fast rustdoc RUSTDOC_FAILED
       return 1
@@ -415,6 +423,10 @@ run_fast() {
   else
     if ! cargo clippy --locked --workspace --all-targets -- -D warnings; then
       set_failure fast clippy CLIPPY_FAILED
+      return 1
+    fi
+    if ! run_fuzz_check; then
+      set_failure fast fuzz_harness FUZZ_HARNESS_FAILED
       return 1
     fi
     if ! RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace; then

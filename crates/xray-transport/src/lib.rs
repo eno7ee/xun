@@ -56,3 +56,14 @@ pub use httpupgrade::{HttpUpgradeConfig, HttpUpgradeStream};
 pub use http_head::{HeadError, HttpHead, MAX_HANDSHAKE_HEAD, find_head_end, parse_http_head};
 
 pub use prefixed::Prefixed;
+
+/// Parser entry points for the standalone fuzz harness.
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing {
+    use crate::http_head::HttpHead;
+
+    /// Token-list membership (RFC 7230) test on a parsed request head.
+    pub fn header_contains_token(head: &HttpHead, name: &str, token: &str) -> bool {
+        head.contains_token(name, token)
+    }
+}

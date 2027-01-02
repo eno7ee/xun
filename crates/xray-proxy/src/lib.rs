@@ -41,3 +41,9 @@ pub use error::{ErrorClass, ProxyError, ProxyResult, Stage};
 pub use protocol::INBOUND_PROTOCOLS;
 pub use server::{ProxyServer, ShutdownOutcome};
 pub use status::ServerStatus;
+
+/// Pre-authentication SOCKS5 request parsers for the standalone fuzz harness.
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing {
+    pub use crate::handler::socks::{parse_socks5_destination, socks5_request_needed_len};
+}

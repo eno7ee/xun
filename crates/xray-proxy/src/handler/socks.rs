@@ -905,7 +905,7 @@ fn socks_udp_reply_buffer(address: &Address, port: u16, spare: usize) -> Vec<u8>
 /// Parse a CONNECT request into its destination, validating the declared
 /// length first: a short read is client-controlled input and must be
 /// rejected with an error instead of an out-of-bounds panic.
-pub(crate) fn parse_socks5_destination(req: &[u8]) -> ProxyResult<Destination> {
+pub fn parse_socks5_destination(req: &[u8]) -> ProxyResult<Destination> {
     let needed = socks5_request_needed_len(req)?;
     if req.len() < needed {
         return Err(ProxyError::Protocol(format!(
@@ -946,7 +946,7 @@ pub(crate) fn parse_socks5_destination(req: &[u8]) -> ProxyResult<Destination> {
 /// Required total byte length of a SOCKS5 request (VER CMD RSV ATYP +
 /// addr + port) given its ATYP byte, so truncated client input is rejected
 /// with an error instead of an out-of-bounds panic.
-pub(crate) fn socks5_request_needed_len(req: &[u8]) -> ProxyResult<usize> {
+pub fn socks5_request_needed_len(req: &[u8]) -> ProxyResult<usize> {
     let addr_type = req
         .get(3)
         .copied()
