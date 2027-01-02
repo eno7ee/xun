@@ -729,11 +729,27 @@ async fn routing_reload_switches_new_connections_and_keeps_old_relays_and_last_g
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sighup_logs_visible_warning_and_keeps_serving() {
     let token = "sighup-secret-token";
-    let config_path = temp_config(
-        SCOPE,
-        "sighup.json",
-        &server_config(15, SOCKS_SIGHUP, API_SIGHUP, Some(token), "127.0.0.1"),
-    );
+    let config = server_config(15, SOCKS_SIGHUP, API_SIGHUP, Some(token), "127.0.0.1");
+    {
+        let mut silent: serde_json::Value = serde_json::from_str(&config).unwrap();
+        silent["log"]["loglevel"] = serde_json::json!("none");
+        let path = temp_config(SCOPE, "sighup-none.json", &silent.to_string());
+        let log = temp_scope_dir(SCOPE).join("sighup-none.log");
+        let mut command = Command::new(xray_rs_bin());
+        command.args(["-c", &path, "run"]);
+        let process = logged(command, &log);
+        wait_listening(net::loopback_addr(API_SIGHUP), "XUN API");
+        assert_eq!(http_get(API_SIGHUP, "/readyz", None).await.0, 200);
+        send_signal(&process, libc::SIGHUP);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(http_get(API_SIGHUP, "/readyz", None).await.0, 200);
+        assert!(
+            !std::fs::read_to_string(log)
+                .unwrap()
+                .contains("SIGHUP received")
+        );
+    }
+    let config_path = temp_config(SCOPE, "sighup.json", &config);
     let log_path = temp_scope_dir(SCOPE).join("sighup.log");
     let mut command = Command::new(xray_rs_bin());
     command.args(["-c", &config_path, "run"]);

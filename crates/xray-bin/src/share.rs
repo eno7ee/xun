@@ -353,9 +353,7 @@ impl VlessLink {
         self.validate()?;
 
         Ok(Config {
-            log: LogConfig {
-                loglevel: "warning".to_string(),
-            },
+            log: LogConfig::default(),
             inbounds: vec![InboundConfig {
                 listen: "127.0.0.1".to_string(),
                 port: socks_port,

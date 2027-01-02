@@ -302,6 +302,7 @@ fn argument_definition(arg: &Arg) -> Value {
     }
     if possible_values.is_empty() && arg.get_id().as_str() == "log_level" {
         possible_values.extend(crate::LOG_LEVELS.iter().map(|level| (*level).to_string()));
+        possible_values.push("warn".to_string());
     }
     let default = default_value(arg, action, arg_type);
     json!({

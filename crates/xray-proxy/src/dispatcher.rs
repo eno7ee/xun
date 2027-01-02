@@ -892,36 +892,40 @@ impl Dispatcher {
         // Premises and certainty. Every assumed premise makes the whole
         // explanation assumption-grade; informational notes stay separate.
         let strategy = plan.router.domain_strategy();
-        let domain_target = ctx.destination.address.as_domain().is_some();
         let mut notes: Vec<String> = Vec::new();
         let mut assumptions: Vec<String> = Vec::new();
         let mut assumed = false;
 
-        // DNS: what the decision saw, and what a runtime decision would
-        // see differently.
-        if let Some(ips) = &trace.resolved {
-            if input.resolve && ips.is_empty() {
-                notes.push(
-                    "DNS lookup performed and returned no addresses; IP rules evaluated \
-                     against an empty set (an empty answer and a failed lookup are \
-                     indistinguishable within one decision)"
-                        .to_string(),
-                );
+        let mut dns_error = None;
+        let resolved = match trace.resolution {
+            None => {
+                notes.push("no rule required a DNS lookup".to_string());
+                None
             }
-        } else {
-            notes.push("no rule required a DNS lookup".to_string());
-        }
-        if !input.resolve
-            && domain_target
-            && strategy != DomainStrategy::AsIs
-            && plan.router.has_ip_rules()
-        {
+            Some(_) if !input.resolve => {
+                assumed = true;
+                assumptions.push("domain target not resolved (no-resolve); IP rules evaluated against an empty set".into());
+                Some(Vec::new())
+            }
+            Some(_) if dns.is_none() => {
+                dns_error = Some("resolver_not_configured".into());
+                notes.push("DNS resolver not configured; no lookup performed".into());
+                None
+            }
+            Some(Ok(ips)) => Some(ips.to_vec()),
+            Some(Err(crate::dns::DnsMiss::Empty)) => {
+                notes.push("DNS lookup returned no matching addresses".into());
+                Some(Vec::new())
+            }
+            Some(Err(crate::dns::DnsMiss::Failed)) => {
+                dns_error = Some("lookup_failed".into());
+                notes.push("DNS lookup failed; IP rules evaluated against an empty set".into());
+                Some(Vec::new())
+            }
+        };
+        if input.source.is_none() && trace.verdicts.iter().any(|rule| rule.missed_source_port()) {
             assumed = true;
-            assumptions.push(format!(
-                "domain target not resolved (no-resolve); a runtime decision with \
-                 domainStrategy {} resolves it before the IP dimension",
-                strategy_name(strategy)
-            ));
+            assumptions.push("source port unknown; sourcePort treated as a miss. Supply --source ip:port to replay it".into());
         }
 
         // Sniffing: explicit assumptions, or the honest no-hit premise.
@@ -1018,8 +1022,7 @@ impl Dispatcher {
 
         // Walk observations.
         if trace.second_pass {
-            notes
-                .push("IPIfNonMatch second pass ran after resolving the domain target".to_string());
+            notes.push("IPIfNonMatch second pass evaluated the IP rules".to_string());
         }
         if let Some(hit_index) = trace.verdicts.iter().position(|v| v.evaluated && v.matched) {
             let trailing: Vec<String> = trace.verdicts[hit_index + 1..]
@@ -1066,8 +1069,8 @@ impl Dispatcher {
                     } else {
                         "no-resolve"
                     },
-                    resolved: trace.resolved.as_deref().map(|ips| ips.to_vec()),
-                    error: None,
+                    resolved,
+                    error: dns_error,
                 },
                 sniffing: ExplainSniffPremise {
                     enabled: sniff_enabled,
@@ -1188,14 +1191,12 @@ pub struct ExplainPremises {
 pub struct ExplainDnsPremise {
     /// `resolve` (queries allowed) or `no-resolve` (pure simulation).
     pub mode: &'static str,
-    /// The addresses the decision saw, when a lookup happened (an
-    /// attempted-but-empty lookup is `[]`; absent when no rule required
-    /// one — simulated lookups included).
+    /// Addresses used for matching. Simulated, empty and failed lookups
+    /// yield `[]`; unused or unconfigured resolution omits the field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<Vec<std::net::IpAddr>>,
-    /// The resolver reports no error channel at the routing level (an
-    /// empty answer and a failure are one empty set); the field exists so
-    /// a future error path does not change the schema.
+    /// `resolver_not_configured` or `lookup_failed` when resolution was
+    /// requested but unavailable. Empty successful answers have no error.
     pub error: Option<String>,
 }
 
@@ -2221,6 +2222,42 @@ mod tests {
                 .any(|n| n.contains("domain target not resolved"))
         );
         assert!(out.notes.iter().any(|n| n.contains("second pass")));
+    }
+
+    #[tokio::test]
+    async fn overlapping_hosts_select_the_same_outbound_for_explain_and_tcp() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let config: crate::config::Config = serde_json::from_value(serde_json::json!({
+            "dns": {"hosts":{"domain:example.test":"192.0.2.1","app.example.test":"127.0.0.1"}},
+            "routing": {"domainStrategy":"IPOnDemand","rules":[{"ip":["127.0.0.1"],"outboundTag":"direct"}]},
+            "inbounds":[{"tag":"in","protocol":"socks","listen":"127.0.0.1","port":0}],
+            "outbounds":[{"tag":"block","protocol":"blackhole"},
+                {"tag":"direct","protocol":"freedom","settings":{"domainStrategy":"ForceIPv4"}}]
+        })).unwrap();
+        assert!(config.validate_detailed().is_empty());
+        let mut input = explain_input("in", "app.example.test", port);
+        input.resolve = true;
+        let decision = config
+            .compile()
+            .unwrap()
+            .dispatcher
+            .explain_route(input)
+            .await
+            .unwrap()
+            .decision;
+        assert_eq!(decision.outbound, "direct");
+        let dispatcher = config.compile().unwrap().dispatcher;
+        let target = Destination::domain("app.example.test", port);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let (tag, stream) = dispatcher.connect_tcp("in", &target, None).await.unwrap();
+            assert_eq!(tag, decision.outbound);
+            let (peer, _) = listener.accept().await.unwrap();
+            assert!(peer.peer_addr().unwrap().ip().is_loopback());
+            drop(stream);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

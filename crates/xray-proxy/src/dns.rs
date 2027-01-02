@@ -47,6 +47,23 @@ pub(crate) const DNS_QUERY_TIMEOUT: Duration = Duration::from_secs(8);
 /// TTL of static-host answers (`hosts`).
 const HOSTS_TTL: u32 = 10;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DnsMiss {
+    Empty,
+    Failed,
+}
+
+fn host_priority(matcher: &DomainMatcher) -> (u8, std::cmp::Reverse<usize>) {
+    use std::cmp::Reverse;
+    match matcher {
+        DomainMatcher::Full(_) => (0, Reverse(0)),
+        DomainMatcher::Suffix(name) => (1, Reverse(name.len())),
+        DomainMatcher::Keyword(word) => (2, Reverse(word.len())),
+        DomainMatcher::Regex(_) => (3, Reverse(0)),
+        DomainMatcher::GeoSite(_) => (4, Reverse(0)),
+    }
+}
+
 /// TTL of FakeDNS answers.
 const FAKE_TTL: u32 = 1;
 
@@ -397,8 +414,10 @@ impl DnsResolver {
             servers.push(compiled);
         }
 
-        let mut hosts = Vec::with_capacity(config.hosts.len());
-        for (pattern, value) in &config.hosts {
+        let mut entries: Vec<_> = config.hosts.iter().collect();
+        entries.sort_unstable_by_key(|(pattern, _)| *pattern);
+        let mut hosts = Vec::with_capacity(entries.len());
+        for (pattern, value) in entries {
             let matcher = compile_domain_matcher(pattern, geo, "dns hosts", true)?;
             let values = match value {
                 HostValue::Single(single) => std::slice::from_ref(single),
@@ -420,6 +439,7 @@ impl DnsResolver {
             }
             hosts.push((matcher, ips));
         }
+        hosts.sort_by_key(|(matcher, _)| host_priority(matcher));
 
         let query_strategy = match config.query_strategy.as_deref() {
             None | Some("") => QueryStrategy::Both,
@@ -477,18 +497,26 @@ impl DnsResolver {
         domain: &str,
         families: Families,
     ) -> Option<(Arc<[IpAddr]>, u32)> {
+        self.lookup(domain, families).await.ok()
+    }
+
+    pub(crate) async fn lookup(
+        &self,
+        domain: &str,
+        families: Families,
+    ) -> Result<(Arc<[IpAddr]>, u32), DnsMiss> {
         // Already-lowercase ASCII domains (the overwhelming case) skip the
         // owned copy; the shared helper is exactly `to_lowercase` otherwise.
         let domain = lowercase_domain(domain.trim_end_matches('.'));
         if !families.any() {
-            return None;
+            return Err(DnsMiss::Empty);
         }
 
         if let Some((ips, ttl)) = self.cache_get_ttl(&domain, families) {
-            return Some((ips, ttl));
+            return Ok((ips, ttl));
         }
 
-        let effective = self.effective_families(families)?;
+        let effective = self.effective_families(families).ok_or(DnsMiss::Empty)?;
 
         // Static hosts first: an entry with no address for
         // the requested families is a hard empty — servers are never
@@ -505,25 +533,31 @@ impl DnsResolver {
                 .collect();
             if filtered.is_empty() {
                 debug!("dns: hosts entry for {domain} has no address for the requested families");
-                return None;
+                return Err(DnsMiss::Empty);
             }
             let ips = Arc::from(filtered);
             self.cache_put(&domain, families, Arc::clone(&ips), HOSTS_TTL);
-            return Some((ips, HOSTS_TTL));
+            return Ok((ips, HOSTS_TTL));
         }
 
         // Serial query; the first non-empty answer wins.
         // FakeDNS answers stay out of the cache: their TTL-1 entries
         // would otherwise outlive the LRU slot and serve an address the
         // pool has already handed to another domain.
+        let mut miss = DnsMiss::Empty;
         for server in self.sort_servers(&domain) {
-            if let Some((ips, ttl)) = self.query_server(server, &domain, effective).await {
-                let ips = Arc::from(ips);
-                if !server.is_fakedns() {
-                    self.cache_put(&domain, families, Arc::clone(&ips), ttl);
-                }
-                return Some((ips, ttl));
+            let Some((ips, ttl)) = self.query_server(server, &domain, effective).await else {
+                miss = DnsMiss::Failed;
+                continue;
+            };
+            if ips.is_empty() {
+                continue;
             }
+            let ips = Arc::from(ips);
+            if !server.is_fakedns() {
+                self.cache_put(&domain, families, Arc::clone(&ips), ttl);
+            }
+            return Ok((ips, ttl));
         }
 
         warn!(
@@ -532,7 +566,7 @@ impl DnsResolver {
             dest = %domain,
             "dns: no address for {domain} from any server"
         );
-        None
+        Err(miss)
     }
 
     /// Intersect the requested families with `queryStrategy`; `None` when
@@ -593,7 +627,7 @@ impl DnsResolver {
         if let NameServer::Fakedns { .. } = server {
             let engine = self.fakedns.as_ref()?;
             let ips = engine.get_fake_ip_for_domain(domain, families.v4, families.v6);
-            return (!ips.is_empty()).then_some((ips, FAKE_TTL));
+            return Some((ips, FAKE_TTL));
         }
         if let NameServer::Doh {
             endpoint,
@@ -769,8 +803,8 @@ impl DnsResolver {
 }
 
 /// Poll both wanted families concurrently and merge the answers; the TTL
-/// is the minimum over the returned records. `None` when the family halves
-/// gave no address at all (error, timeout or empty).
+/// is the minimum over the returned records. `None` means an exchange
+/// failed without a usable address from the other family.
 async fn join_families<F, Fut>(families: Families, exchange: F) -> Option<(Vec<IpAddr>, u32)>
 where
     F: Fn(bool) -> Fut,
@@ -792,13 +826,14 @@ where
             }
         },
     );
+    let failed = (families.v4 && a.is_none()) || (families.v6 && aaaa.is_none());
     let mut ips = Vec::new();
     let mut ttl = u32::MAX;
     for response in [a, aaaa].into_iter().flatten() {
         ips.extend(response.ips);
         ttl = ttl.min(response.ttl);
     }
-    (!ips.is_empty()).then_some((ips, ttl))
+    (!ips.is_empty() || !failed).then_some((ips, ttl))
 }
 
 /// Compile one `dns.servers` entry.

@@ -36,7 +36,7 @@ fn build_report(config_path: &Path) -> Value {
 
     if let Err(error) = &metadata {
         let hint = if error.kind() == std::io::ErrorKind::NotFound {
-            format!("Create one with `xun genconfig -i -o {quoted}`, or see `xun --help`")
+            format!("{quoted}: {}", crate::config::missing_hint())
         } else {
             "Check the path and permissions; see `xun --help`".to_string()
         };

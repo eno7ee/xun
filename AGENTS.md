@@ -4,8 +4,8 @@ XUN · 巽：用 Rust 实现 Xray 的 REALITY 代理协议,目标是与 xray-cor
 
 ## 硬约束
 
-- **自研 TLS 栈**:`crates/xray-tls` 手写 TLS 1.3 握手消息的解析与构造——REALITY 需要对握手内容做字节级控制,TLS 1.3 线级事实可对照仓内 Go crypto/tls 源码 `reality-src/`。TLS 相关改动一律在 xray-tls 内实现,不引入 rustls/ring/aws-lc-rs。
-- **协议兼容**:改动协议行为前,先对照字节级唯一事实源 `docs/01a-protocol-details.md`(握手、SessionId、认证数据、ML-KEM、Spider),回落见 `docs/01-reality-protocol.md` §3.3;仓内 Go 参考实现可在本地 `xray-core-src/` 查阅。
+- **自研 TLS 栈**:`crates/xray-tls` 手写 TLS 1.3 握手消息的解析与构造——REALITY 需要对握手内容做字节级控制。TLS 相关改动一律在 xray-tls 内实现,不引入 rustls/ring/aws-lc-rs。
+- **协议兼容**:改动协议行为前,先对照字节级唯一事实源 `docs/01a-protocol-details.md`(握手、SessionId、认证数据、ML-KEM、Spider),回落见 `docs/01-reality-protocol.md` §3.3。Go 参考源码不随仓库分发；仅在自行准备后用 `test -d reality-src` 或 `test -d xray-core-src` 确认目录存在，再查阅对应源码。缺失时以上述文档为准。
 
 ## 约定
 

@@ -274,6 +274,100 @@ async fn hosts_answer_before_servers_are_contacted() {
 }
 
 #[tokio::test]
+async fn overlapping_hosts_have_stable_specificity_and_tie_breaks() {
+    let rules = [
+        ("regexp:test$", "192.0.2.1"),
+        ("keyword:demo", "192.0.2.2"),
+        ("keyword:demo-long", "192.0.2.3"),
+        ("domain:example.test", "192.0.2.4"),
+        ("domain:demo.example.test", "192.0.2.5"),
+        ("app.demo.example.test", "192.0.2.6"),
+        ("regexp:.*test$", "192.0.2.7"),
+    ];
+    for offset in 0..rules.len() {
+        let mut entries = rules;
+        entries.rotate_left(offset);
+        let resolver = build_resolver(&dns_config(
+            vec![],
+            entries
+                .into_iter()
+                .map(|(k, v)| (k, HostValue::Single(v.into())))
+                .collect(),
+            None,
+        ));
+        for (name, last) in [
+            ("APP.demo.example.test.", 6),
+            ("sub.demo.example.test", 5),
+            ("demo-long.example.test", 4),
+            ("demo-long.test", 3),
+            ("demo.test", 2),
+            ("other.test", 7),
+        ] {
+            assert_eq!(
+                &*resolver.query(name, Families::BOTH).await,
+                &[IpAddr::from([192, 0, 2, last])]
+            );
+        }
+        assert!(
+            resolver
+                .query("app.demo.example.test", Families::IP6)
+                .await
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn lookup_distinguishes_no_data_from_failed_exchanges() {
+    for (rcode, expected) in [(0, DnsMiss::Empty), (2, DnsMiss::Failed)] {
+        let addr = spawn_udp_dns(
+            Arc::new(FakeDns::default()),
+            Arc::new(move |_, _| (rcode, vec![])),
+        )
+        .await;
+        let resolver = build_resolver(&dns_config(
+            vec![NameServerConfig::Address(format!("udp://{addr}"))],
+            vec![],
+            None,
+        ));
+        assert_eq!(
+            resolver
+                .lookup("app.test", Families::BOTH)
+                .await
+                .unwrap_err(),
+            expected
+        );
+        let config: crate::config::Config = serde_json::from_value(json!({
+            "inbounds":[{"tag":"in","protocol":"socks","listen":"127.0.0.1","port":0}],
+            "outbounds":[{"protocol":"freedom","tag":"direct"}],
+            "routing":{"domainStrategy":"IPOnDemand","rules":[{"ip":["192.0.2.1"],"outboundTag":"direct"}]},
+            "dns":{"servers":[format!("udp://{addr}")]}
+        })).unwrap();
+        let out = config
+            .compile()
+            .unwrap()
+            .dispatcher
+            .explain_route(crate::dispatcher::ExplainInput {
+                inbound_tag: "in".into(),
+                destination: crate::outbound::Destination::domain("app.test", 443),
+                source: None,
+                network: crate::router::Network::Tcp,
+                assumed_protocol: None,
+                assumed_sniff_domain: None,
+                resolve: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            out.premises.dns.error.as_deref(),
+            (rcode != 0).then_some("lookup_failed")
+        );
+        assert_eq!(out.premises.dns.resolved.as_deref(), Some(&[][..]));
+        assert!(!out.rules[0].matched);
+    }
+}
+
+#[tokio::test]
 async fn hosts_family_mismatch_is_a_hard_empty() {
     let (state, addr) = spawn_single_a([192, 0, 2, 10]).await;
     let resolver = build_resolver(&dns_config(

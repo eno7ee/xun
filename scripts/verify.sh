@@ -49,13 +49,17 @@ for arg in "$@"; do
   [ "$arg" = --json ] && PRE_JSON=1
   [ "$arg" = --matrix ] && MATRIX=1
 done
+started=0
+if [ "$PRE_JSON" = 1 ] && command -v python3 >/dev/null 2>&1; then
+  started=$(python3 -c 'import time; print(time.monotonic_ns())')
+fi
 
 usage() {
   cat <<'EOF'
 Usage: scripts/verify.sh [--profile=fast|ci|full|perf|release|release-preflight|container|musl|quick|soak|soak-release] [--json] [--list]
                          [--crate=<name>] [--tag=<tag>] [--assets-dir=<dir>] [--reuse-fast]
                          [--results=<file>]
-       scripts/verify.sh --doctor [--json]
+       scripts/verify.sh --doctor [--profile=<name>] [--json]
        scripts/verify.sh --matrix [--results=<file>] [--json]
 
   fast     hygiene (ratchet/smells/revision records/doc refs) + fmt + clippy/rustdoc -D warnings + nextest fast lane
@@ -71,13 +75,14 @@ Usage: scripts/verify.sh [--profile=fast|ci|full|perf|release|release-preflight|
   soak-release  Linux-only local 330 s soak_long_run (same function as release; no tag or receipt)
 
   --crate=<name>     narrow the fast lane to one workspace crate (fast profile only)
-  --doctor           check local fast prerequisites without running gates
+  --doctor           check local tools and assets for a profile (default fast); no gates
   --reuse-fast       local workspace fast only: record/reuse matching PASS for 15 min
                      (Git worktree + tools + environment; not CI or release evidence)
   --results=<file>   with --profile=full: require a machine-readable test report
                      with --matrix: join matrix rows against a results artifact
   --matrix           print compatibility matrix derived from docs/06-compatibility.md §4 (static coverage, no test run)
   --json             write only the JSON summary to stdout; send progress to stderr
+                     tests counts fast or quick nextest summaries; null if unavailable
   --list             print layer -> command -> asset contract, then exit
 EOF
 }
@@ -88,12 +93,18 @@ emit_error() {
   code="$3"
   detail="$4"
   if [ "$PRE_JSON" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
-    python3 - "$PROFILE" "$layer" "$step" "$code" "$detail" <<'PY'
+    python3 - "$PROFILE" "$layer" "$step" "$code" "$detail" "$CRATE" "$started" <<'PY'
 import json
 import sys
+import time
 
-profile, layer, step, code, detail = sys.argv[1:]
+profile, layer, step, code, detail, crate, started = sys.argv[1:]
 report = {
+    "schema_version": 1,
+    "scope": "crate" if crate else "workspace",
+    "crate": crate or None,
+    "duration_ms": (time.monotonic_ns() - int(started)) // 1_000_000,
+    "tests": None,
     "profile": profile,
     "fast": "NOT-RUN",
     "perf": "NOT-RUN",
@@ -208,7 +219,7 @@ done
 if [ "$LIST" -eq 1 ]; then
   cat <<'EOF'
 layer   command                                                    asset / policy
-doctor  scripts/verify.sh --doctor [--json]                        local fast prerequisites only
+doctor  scripts/verify.sh --doctor [--profile=<name>] [--json]     profile tools and assets
 reuse   scripts/verify.sh --profile=fast --reuse-fast              opt-in local fast workspace only, 15 min
 fast    scripts/verify.sh --profile=fast                          none
 ci      scripts/verify.sh --profile=ci                            Linux + python3 + Docker Compose; missing tools fail
@@ -254,20 +265,33 @@ if is_local_soak_profile "$PROFILE" && { [ "$TAG_SET" -eq 1 ] || [ "$ASSETS_SET"
 fi
 
 if [ "$DOCTOR" = 1 ] || [ "$REUSE" = 1 ]; then
-  if [ "$PROFILE" != fast ] || [ -n "$CRATE$TAG$ASSETS_DIR" ] || [ "$RESULTS_SET" = 1 ] || [ "$DOCTOR" = "$REUSE" ]; then
-    emit_error arguments validate_mode MODE_CONFLICT "--doctor and --reuse-fast are separate workspace fast modes"
+  if { [ "$REUSE" = 1 ] && [ "$PROFILE" != fast ]; } || [ -n "$CRATE$TAG$ASSETS_DIR" ] || [ "$RESULTS_SET" = 1 ] || [ "$DOCTOR" = "$REUSE" ]; then
+    emit_error arguments validate_mode MODE_CONFLICT "use --doctor with a profile or --reuse-fast with workspace fast only"
   fi
   if [ "$DOCTOR" = 1 ]; then
     command -v python3 >/dev/null || { echo "doctor requires python3" >&2; exit 1; }
-    exec python3 scripts/verify-local.py doctor "$JSON"
+    exec python3 scripts/verify-local.py doctor "$JSON" "$PROFILE" "$started"
   fi
   if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ]; then
     emit_error arguments validate_reuse REUSE_NOT_LOCAL "--reuse-fast is local only"
   fi
 fi
 
+if [ -n "$CRATE" ]; then
+  if crate_error=$(python3 scripts/verify-local.py crate "$CRATE"); then
+    :
+  elif [ "$?" = 2 ]; then
+    emit_error arguments validate_crate UNKNOWN_CRATE "$crate_error"
+  else
+    emit_error fast metadata METADATA_FAILED "$crate_error"
+  fi
+fi
+
 if [ "$PROFILE" = ci ] && [ "$(uname -s)" != Linux ]; then
   emit_error ci platform CI_REQUIRES_LINUX "ci verification requires Linux"
+fi
+if [ "$PROFILE" = ci ] && ! docker compose version >/dev/null 2>&1; then
+  emit_error ci compose_version COMPOSE_UNAVAILABLE "Install Docker Compose and check 'docker compose version'"
 fi
 
 if is_local_soak_profile "$PROFILE" && [ "$(uname -s)" != Linux ]; then
@@ -618,6 +642,8 @@ interop_status=NOT-RUN
 preflight_status=NOT-RUN
 detail=""
 overall=0
+test_counts=""
+count_nextest=$JSON
 
 if [ "$JSON" -eq 1 ]; then
   exec 3>&1 1>&2
@@ -650,6 +676,7 @@ elif [ "$PROFILE" = release-preflight ]; then
     detail="release preflight failed"
   fi
 elif run_fast; then
+  count_nextest=0
   fast_status=PASS
   if [ -n "$evidence" ]; then
     python3 scripts/verify-local.py save "$evidence" || echo "fast evidence not saved" >&2
@@ -753,13 +780,21 @@ if [ "$JSON" -eq 1 ]; then
   exec 1>&3 3>&-
   python3 - "$PROFILE" "$fast_status" "$perf_status" "$interop_status" "$preflight_status" \
     "$overall" "$detail" "$standalone_status" "$FAILED_LAYER" "$FAILED_STEP" "$ERROR_CODE" \
-    "$ci_status" <<'PY'
+    "$ci_status" "$CRATE" "$started" "$test_counts" <<'PY'
 import json
 import sys
+import time
 
 keys = ("profile", "fast", "perf", "interop", "release_preflight", "status", "detail")
 values = list(sys.argv[1:6]) + ["PASS" if sys.argv[6] == "0" else "FAIL", sys.argv[7]]
 report = dict(zip(keys, values))
+crate, started, counts = sys.argv[13:]
+report.update(schema_version=1, scope="crate" if crate else "workspace", crate=crate or None,
+              duration_ms=(time.monotonic_ns() - int(started)) // 1_000_000, tests=None)
+batches = [json.loads(line) for line in counts.splitlines()]
+if batches and all(batches):
+    report["tests"] = dict(zip(("passed", "failed", "skipped"), map(sum, zip(*batches))))
+    report["tests_profile"] = "quick" if report["profile"] == "quick" else "fast"
 if report["profile"] in ("container", "musl", "quick", "soak", "soak-release"):
     report[report["profile"]] = sys.argv[8]
 if report["profile"] == "ci":
