@@ -61,7 +61,7 @@ run_nextest_fast_crate() {
   if [ "$fast_crate" = "$FAST_CRATE_EXCLUDE" ]; then
     nextest_run_capture --locked --no-tests=warn -p "$fast_crate" --bin xun \
       --test branding --test generation --test inspection --test cli_management \
-      --test status --test doctor --test udp_datagram || return 1
+      --test status --test doctor --test udp_datagram --test reality_routes || return 1
     if [ "$(uname -s)" = Linux ]; then
       run_nextest_stress_soak || return 1
     fi

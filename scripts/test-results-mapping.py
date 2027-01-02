@@ -93,7 +93,7 @@ class MappingTests(unittest.TestCase):
             for item in group["items"]
             if item["coverage"] != "uncovered"
         ]
-        self.assertEqual(len(covered), 23)
+        self.assertEqual(len(covered), 26)
         expected_by_surface = {}
         for item in covered:
             expected, unknown = VM.expected_from_item(item, module)
@@ -160,8 +160,11 @@ class MappingTests(unittest.TestCase):
         )
         version = expected_by_surface["minClientVer/maxClientVer 配置链端到端"]
         self.assertEqual(
-            version[0]["id"],
-            "xray-reality/src/lib.rs::auth::tests::test_validate_version_range",
+            {entry["id"] for entry in version},
+            {
+                "xray-reality/src/lib.rs::auth::tests::test_validate_version_range",
+                "xray-bin/tests/reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback",
+            },
         )
         outbound = expected_by_surface["REALITY 客户端公钥字段优先级"]
         self.assertEqual(
@@ -247,7 +250,7 @@ class MappingTests(unittest.TestCase):
                 expected_ids.update(entry["id"] for entry in expected)
         self.assertEqual(len(ids), 33)
         self.assertEqual(len(set(ids)), 33)
-        self.assertEqual(len(expected_ids), 66)
+        self.assertEqual(len(expected_ids), 72)
 
     def test_document_pinned_matches_local_version_file(self):
         version_file = ROOT / "xray-core-bin" / "VERSION.txt"

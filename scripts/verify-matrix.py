@@ -358,6 +358,22 @@ FILE_SPECS = (
         "xray-bin/tests/udp_datagram.rs",
         ("vless_udp_association_handles_fragments_adjacent_frames_and_zero_length",),
     ),
+    file_spec(
+        "xray-bin/tests/udp_interop.rs",
+        ("udp_command_two_core_client_to_xun", "udp_command_two_xun_client_to_core"),
+    ),
+    file_spec(
+        "xray-bin/tests/reality_routes.rs",
+        (
+            "ordinary_reality_uplink_reaches_echo",
+            "fallback_matches_direct_echo_byte_for_byte",
+            "client_version_range_routes_outside_bounds_to_fallback",
+        ),
+    ),
+    file_spec(
+        "xray-bin/tests/generation.rs",
+        ("post_quantum_share_link_round_trips_into_valid_client",),
+    ),
     file_spec("xray-bin/tests/tls_interop.rs", TLS_TESTS),
     file_spec("xray-bin/tests/geo_real_assets.rs", GEO_REAL_TESTS),
     file_spec("xray-vless/tests/golden_vectors.rs", GOLDEN_TESTS),

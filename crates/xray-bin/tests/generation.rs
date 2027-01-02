@@ -439,6 +439,67 @@ fn genconfig_overwrite_forces_private_permissions() {
 }
 
 #[test]
+fn post_quantum_share_link_round_trips_into_valid_client() {
+    let dir = TempDir::new("pqv");
+    let server = dir.path("server.json");
+    let mut args = genconfig_base(&server);
+    args.push("--post-quantum".into());
+    let output = run_strings(&args);
+    assert_success(&output, "generate post-quantum config");
+    let text = stdout(&output);
+    let link = text
+        .split_whitespace()
+        .find(|s| s.starts_with("vless://"))
+        .unwrap();
+    let read = |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    let generated = read(&client_path(&server));
+    let key = generated
+        .pointer("/outbounds/0/streamSettings/realitySettings/mldsa65Verify")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(!key.is_empty());
+    assert!(
+        link.split(['?', '&', '#'])
+            .any(|p| p.strip_prefix("pqv=") == Some(key))
+    );
+    let client = dir.path("import.json");
+    assert_success(
+        &run(&["import", link, "--output", path_str(&client)]),
+        "import pqv",
+    );
+    assert_eq!(
+        read(&client)["outbounds"][0]["streamSettings"]["realitySettings"]["mldsa65Verify"],
+        key
+    );
+    assert_success(
+        &run(&["-c", path_str(&client), "validate", "--strict"]),
+        "validate imported config",
+    );
+    let custom = dir.path("custom.json");
+    let custom_link = link.replace("spx=%2F", "spx=%2Fcustom");
+    assert_success(
+        &run(&["import", &custom_link, "--output", path_str(&custom)]),
+        "import custom spider path",
+    );
+    assert_eq!(
+        read(&custom)["outbounds"][0]["streamSettings"]["realitySettings"]["spiderX"],
+        "/custom"
+    );
+    let invalid = dir.path("invalid.json");
+    assert_failure(
+        &run(&[
+            "import",
+            &link.replace(key, "bad"),
+            "--output",
+            path_str(&invalid),
+        ]),
+        "reject malformed pqv",
+    );
+    assert!(!invalid.exists());
+}
+
+#[test]
 fn genconfig_public_port_differs_from_listen_port_and_both_configs_validate() {
     let dir = TempDir::new("public-port");
     let output_path = dir.path("server.json");
