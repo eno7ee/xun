@@ -32,11 +32,10 @@ pub fn validate(path: &Path, json_output: bool, strict: bool, compat: bool) -> R
     let text = match read_config_text(path) {
         Ok(text) => text,
         Err(error) => {
-            let message = format!("{error:#}");
             if machine::enabled(json_output) {
                 let verdict = json!({
                     "valid": false,
-                    "issues": [read_failure_issue(&message)],
+                    "issues": [read_failure_issue(&error)],
                 });
                 println!(
                     "{}",
@@ -197,7 +196,7 @@ pub fn diagnose(path: &Path) -> (Option<&'static str>, Value) {
         Err(error) => {
             let report = json!({
                 "valid": false,
-                "issues": [read_failure_issue(&format!("{error:#}"))],
+                "issues": [read_failure_issue(&error)],
             });
             return (Some(CONFIG_READ), report);
         }
@@ -207,16 +206,19 @@ pub fn diagnose(path: &Path) -> (Option<&'static str>, Value) {
     (analysis.error_code(valid), report)
 }
 
-fn read_failure_issue(message: &str) -> Value {
-    let hint = if message.to_ascii_lowercase().contains("not found") {
-        "Create one with `xun genconfig -i -o <path>`, or see `xun --help`"
+fn read_failure_issue(error: &anyhow::Error) -> Value {
+    let hint = if error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+    {
+        crate::config::missing_hint()
     } else {
         "Check the path, ownership, and read permissions"
     };
     json!({
         "code": CONFIG_READ,
         "path": "config",
-        "message": message,
+        "message": format!("{error:#}"),
         "hint": hint,
     })
 }

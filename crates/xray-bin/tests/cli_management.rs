@@ -511,7 +511,7 @@ fn missing_config_error_includes_generation_hint() {
         stderr.to_ascii_lowercase().contains("not found"),
         "{stderr}"
     );
-    assert!(stderr.contains("genconfig -i -o"), "{stderr}");
+    assert!(stderr.contains("genconfig --help"), "{stderr}");
     assert!(stderr.contains("--help"), "{stderr}");
     let quoted = format!("\"{}\"", path_str(&missing));
     assert!(stderr.contains(&quoted), "{stderr}");
@@ -521,9 +521,25 @@ fn missing_config_error_includes_generation_hint() {
     let verdict: Value = serde_json::from_slice(&json.stdout).expect("validate JSON");
     assert_eq!(verdict["valid"], false);
     let message = verdict["issues"][0]["message"].as_str().unwrap_or("");
-    assert!(message.contains("genconfig -i -o"), "{message}");
+    assert!(message.contains("genconfig --help"), "{message}");
     assert!(message.contains("--help"), "{message}");
     assert!(message.contains(&quoted), "{message}");
+    for command in ["genconfig", "import"] {
+        assert!(message.contains(&format!("xun {command} --help")));
+        assert!(run(&[command, "--help"]).status.success());
+    }
+    let valid = dir.write("existing.json", valid_config());
+    assert!(run(&["-c", path_str(&valid), "validate"]).status.success());
+}
+
+#[test]
+fn versioned_argument_hint_suggests_only_the_public_flag() {
+    let output = run(&["--json-v1", "validate", "--strcit=private-value"]);
+    assert_eq!(output.status.code(), Some(2));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["hint"], "Try --strict");
+    assert_eq!(report["help_command"], "xun validate --help");
+    assert!(!report.to_string().contains("private-value"));
 }
 
 #[test]
@@ -636,7 +652,7 @@ fn config_show_missing_file_json_fails_with_parseable_error() {
     let value: Value = serde_json::from_slice(&output.stdout).expect("show error JSON");
     let message = value["error"].as_str().expect("error field");
     assert!(message.contains("no such config.json"), "{message}");
-    assert!(message.contains("genconfig -i -o"), "{message}");
+    assert!(message.contains("genconfig --help"), "{message}");
     assert!(message.contains("--help"), "{message}");
 }
 
@@ -669,7 +685,7 @@ fn doctor_json_missing_config_reports_guidance() {
     assert!(
         suggestions.iter().any(|item| {
             let text = item.as_str().unwrap_or("");
-            text.contains("genconfig -i -o") && text.contains("--help")
+            text.contains("genconfig --help") && text.contains("import --help")
         }),
         "{suggestions:?}"
     );
@@ -940,6 +956,7 @@ fn versioned_errors_keep_command_and_safe_classified_root_cause() {
         serde_json::from_slice(&missing_explain.stdout).expect("explain error JSON");
     assert_eq!(report["command"], "cli");
     assert_eq!(report["error_code"], "invalid_arguments");
+    assert_eq!(report["help_command"], "xun explain --help");
     let message = report["error"].as_str().unwrap_or_default();
     assert!(message.contains("invalid arguments"), "{message}");
     assert!(!message.contains("\nCaused by"), "{message}");

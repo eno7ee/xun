@@ -37,6 +37,12 @@ nextest_run_capture() {
     VERIFY_NEXTEST_FRAGMENT_SEQ="$nextest_fragment_seq"
     fragment="${VERIFY_RESULTS_DIR}/nextest-$$-${nextest_fragment_seq}.jsonl"
     NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run --message-format libtest-json-plus "$@" > "$fragment"
+  elif [ "${count_nextest:-0}" = 1 ]; then
+    nextest_rc=0
+    counts=$(python3 scripts/verify-local.py nextest "$@") || nextest_rc=$?
+    test_counts="${test_counts:-}${counts:-null}
+"
+    return "$nextest_rc"
   else
     cargo nextest run "$@"
   fi

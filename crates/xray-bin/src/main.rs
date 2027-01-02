@@ -382,6 +382,37 @@ where
     runtime.block_on(future)
 }
 
+fn argument_diagnostic(error: &clap::Error) -> serde_json::Value {
+    use clap::CommandFactory;
+    use clap::error::{ContextKind, ContextValue};
+    let mut help = String::from("xun");
+    if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
+        let root = Cli::command();
+        let mut command = &root;
+        for word in usage.to_string().split_whitespace().skip(2) {
+            let Some(child) = command.find_subcommand(word) else {
+                break;
+            };
+            help.push(' ');
+            help.push_str(child.get_name());
+            command = child;
+        }
+    }
+    let mut report = serde_json::json!({
+        "error": format!("invalid arguments; see {help} --help"),
+        "help_command": format!("{help} --help")
+    });
+    if let Some(ContextValue::String(flag)) = error.get(ContextKind::SuggestedArg)
+        && flag.starts_with("--")
+        && flag[2..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        report["hint"] = format!("Try {flag}").into();
+    }
+    report
+}
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -396,7 +427,7 @@ fn main() -> ExitCode {
                 "{}",
                 machine::report(
                     "cli",
-                    serde_json::json!({"error":"invalid arguments; see xun --help"}),
+                    argument_diagnostic(&error),
                     Some(machine::INVALID_ARGUMENTS)
                 )
             );
