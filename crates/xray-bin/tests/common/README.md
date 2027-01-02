@@ -126,6 +126,8 @@ transport_interop                       19720-19739 (base ports 19720, 19723,
                                         three consecutive ports echo/transport/
                                         SOCKS; TLS target 19738; unbound dest
                                         19739)
+reality_routes                          19680-19689
+udp_interop                             19690-19693
 tls_interop                             19740-19763 (base ports 19740, 19743,
                                         19746, 19749, 19752, 19755, 19758,
                                         19761 each take three consecutive ports

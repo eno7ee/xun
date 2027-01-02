@@ -470,7 +470,7 @@ impl VlessLink {
                     short_id: self.short_id.clone(),
                     server_name: self.server_name.clone(),
                     fingerprint: self.fingerprint.clone(),
-                    spider_x: self.spider_x.clone(),
+                    spider_x: self.spider_x.clone().filter(|path| path != "/"),
                     min_client_ver: None,
                     max_client_ver: None,
                     max_time_diff: None,

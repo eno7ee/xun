@@ -76,6 +76,32 @@ async fn head(stream: &mut (impl AsyncRead + Unpin)) -> String {
 }
 
 #[tokio::test]
+async fn keepalive_switches_origin_on_the_same_client() {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let mut client = run(direct());
+        let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for (origin, path) in [(&a, "a"), (&b, "b")] {
+            let addr = origin.local_addr().unwrap();
+            let get = format!(
+                "GET http://{addr}/{path} HTTP/1.1\r\nHost: {addr}\r\nProxy-Connection: keep-alive\r\n\r\n"
+            );
+            client.write_all(get.as_bytes()).await.unwrap();
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let request = head(&mut socket).await;
+            assert!(request.starts_with(&format!("get /{path} http/1.1\r\n")));
+            assert!(request.contains(&format!("host: {addr}\r\n")));
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{path}");
+            socket.write_all(response.as_bytes()).await.unwrap();
+            assert!(head(&mut client).await.contains("proxy-connection: keep-alive"));
+            assert_eq!(client.read_u8().await.unwrap(), path.as_bytes()[0]);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn streams_chunked_then_reuses_only_the_client_after_a_bounded_response() {
     tokio::time::timeout(Duration::from_secs(3), chunked_exchange())
         .await

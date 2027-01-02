@@ -260,6 +260,50 @@ fn cache_lock_survives_a_panicking_holder() {
 }
 
 #[tokio::test]
+async fn freedom_dials_static_and_cached_upstream_answers() {
+    use crate::handler::direct::DirectOutbound;
+    use crate::outbound::Destination;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (state, addr) = spawn_single_a([127, 0, 0, 1]).await;
+        let resolver = build_resolver(&dns_config(
+            vec![NameServerConfig::Address(format!("udp://{addr}"))],
+            vec![("static.test", HostValue::Single("127.0.0.1".into()))],
+            None,
+        ));
+        let config = serde_json::from_value(
+            serde_json::json!({"protocol":"freedom","settings":{"domainStrategy":"ForceIPv4"}}),
+        )
+        .unwrap();
+        let direct = DirectOutbound::from_config(
+            "direct",
+            &config,
+            &mut crate::matcher::GeoAssets::default(),
+            Some(Arc::new(resolver)),
+        )
+        .unwrap();
+        let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for (name, queries) in [
+            ("static.test", 0),
+            ("upstream.test", 1),
+            ("upstream.test", 1),
+        ] {
+            let dest = Destination::from_host(name, origin.local_addr().unwrap().port());
+            let mut stream = direct.connect_tcp(&dest, None, None).await.unwrap();
+            let (mut peer, _) = origin.accept().await.unwrap();
+            stream.write_all(name.as_bytes()).await.unwrap();
+            let mut received = vec![0; name.len()];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, name.as_bytes());
+            assert_eq!(state.total(), queries);
+            assert_eq!(state.count("upstream.test", true), queries);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn hosts_answer_before_servers_are_contacted() {
     let (state, addr) = spawn_single_a([192, 0, 2, 20]).await;
     let resolver = build_resolver(&dns_config(

@@ -93,7 +93,7 @@ XUN: 当前开发版本
 | F03 | 有效 ShortId | 认证通过 |
 | F04 | 无效 ShortId | 回落到目标网站 |
 | F05 | 时间戳超出范围 | 回落到目标网站 |
-| F06 | 版本号验证 | 按配置处理（单测见 `xray-reality/src/auth.rs::test_validate_version_range`；端到端 NOT-RUN） |
+| F06 | 版本号验证 | 按配置处理（`reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback`） |
 
 ### 3.2 证书验证测试
 
@@ -138,12 +138,12 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 | vless.vision | Vision 流控（双向） | — | `transport_interop.rs`（TCP Vision 双向）；XUDP 的 Vision 形态见 `xudp_interop.rs` |
 | vless.mux | mux.cool TCP 流复用（双向） | — | `mux_interop.rs` |
 | vless.xudp | XUDP（666 独立形态 + 9527 共享隧道，双向） | — | `xudp_interop.rs` |
-| vless.udp_datagram | VLESS UDP datagram（command=2 长度前缀） | G03 | `xray-bin/tests/udp_datagram.rs`（XUN 本地回环往返，未覆盖跨实现互通） |
+| vless.udp_datagram | VLESS UDP datagram（command=2 长度前缀） | G03 | `xray-bin/tests/udp_datagram.rs`（本地回环）、`udp_interop.rs`（双向互通，核对命令字） |
 | vless.ws_httpupgrade | WebSocket / HTTPUpgrade（security=none 四臂） | — | `transport_interop.rs`（WebSocket / HTTPUpgrade security=none 双向四臂） |
 | vless.xhttp | XHTTP（双向 + packet-up/downloadSettings 变体） | — | `xhttp_interop.rs`（双向 packet-up/download、REALITY/plain）；变体容错 NOT-RUN |
 | vless.tls | 标准 TLS security（tcp/ws/httpupgrade/xhttp ×双向） | — | `xray-bin/tests/tls_interop.rs`（XHTTP 使用 stream-one，验证并发往返与连接释放） |
-| vless.reality_outbound | REALITY 客户端出站（上行不等待响应头） | — | NOT-RUN（当前树无专用 e2e） |
-| vless.fallback_relay | 回落中继字节透明（传输面） | B01 | NOT-RUN（当前树无对应 e2e） |
+| vless.reality_outbound | REALITY 客户端出站（上行不等待响应头） | — | `reality_routes.rs::ordinary_reality_uplink_reaches_echo` |
+| vless.fallback_relay | 回落中继字节透明（传输面） | B01 | `reality_routes.rs::fallback_matches_direct_echo_byte_for_byte` |
 | vless.golden | 协议字节差分（golden 向量） | G01、G02、G03 | 断言 `xray-vless/tests/golden_vectors.rs` |
 | vless.geo_assets | 真实资产对照（geo 按 kind 分层采样 rs↔core） | — | `geo_real_assets.rs` |
 | vless.fingerprint_golden | 指纹金标（uTLS ClientHello 字节差分） | — | `fingerprint_golden.rs`（三预设比对） |
@@ -155,8 +155,8 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 | config.network_raw | `network: "raw"` 归一化为 `"tcp"` | `xray-bin/tests/inspection.rs::show_materializes_defaults_sources_and_redacts_secrets` |
 | config.fallback_dest_alias | 回落目标 `dest`/`target` 双名接受 | `xudp_interop.rs`（使用 target）、`transport_interop.rs`（使用 dest）；别名等价性专项测试 NOT-RUN |
 | config.reality_public_key | REALITY 客户端公钥字段优先级 | `reality_password_precedes_public_key_when_nonempty` |
-| config.version_range | `minClientVer`/`maxClientVer` 配置链端到端 | `xray-reality/src/auth.rs::test_validate_version_range`（单测）；端到端 NOT-RUN |
-| config.share_pqv | VLESS 分享链接 `pqv`（REALITY `mldsa65Verify`）编解码与导入 | NOT-RUN（当前树无对应测试；实现见 `xray-bin/src/share.rs`） |
+| config.version_range | `minClientVer`/`maxClientVer` 配置链端到端 | `xray-reality/src/auth.rs::test_validate_version_range`；`reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback` |
+| config.share_pqv | VLESS 分享链接 `pqv`（REALITY `mldsa65Verify`）编解码与导入 | `generation.rs::post_quantum_share_link_round_trips_into_valid_client` |
 | config.http_parity | 同一 fixtures 下 rs↔core HTTP 入站平价 | NOT-RUN（当前树无此 e2e） |
 | config.final_rule | freedom 私网/环回黑洞默认（对齐 core，`finalRules` 覆盖） | `xray-proxy/src/final_rule.rs`（默认规则与配置解析单测）；双端默认行为对照 NOT-RUN |
 | config.security_unknown | `security` 未知取值编译期报错（fail-closed） | `xray-bin/tests/inspection.rs::password_none_does_not_rewrite_legal_security_or_hints` |
@@ -168,7 +168,7 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 | error.short_id | 无效 ShortId → 回落 | F04 | `xray-reality/src/auth.rs`（内联 `test_validate_short_id*`）；回落 e2e NOT-RUN |
 | error.timestamp | 时间戳超窗 → 回落 | F05 | `xray-reality/src/auth.rs`（内联 `test_validate_timestamp`）；回落 e2e NOT-RUN |
 | error.auth_decrypt | 无效 auth/解密失败/密文被改 → 回落（触发面） | B01 | `xray-reality/src/auth.rs`（内联 `test_session_id_wrong_aad_fails`）；KAT 篡改臂与回落 e2e NOT-RUN |
-| error.version_range | 客户端版本号区间路由 | F06 | `xray-reality/src/auth.rs::test_validate_version_range`；端到端 NOT-RUN |
+| error.version_range | 客户端版本号区间路由 | F06 | `xray-reality/src/auth.rs::test_validate_version_range`；`reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback` |
 | error.real_certificate | 真实证书路径报错断连（rs 跳过 core 的 Spider 爬取） | C02 | 无专用端到端运行用例 |
 | error.invalid_certificate | 无效证书检测断连 | C03 | NOT-RUN（当前树无此 e2e） |
 | error.garbage_bytes | 垃圾字节注入仅关闭单连接 | — | NOT-RUN（当前树无此 e2e） |
