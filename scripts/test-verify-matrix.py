@@ -212,17 +212,18 @@ class RepositoryMatrix(unittest.TestCase):
             items["WebSocket / HTTPUpgrade（security=none 四臂）"]["entrypoints"],
             ["transport_interop.rs"],
         )
-        partial = items["临时证书与签名验证（含 ML-DSA-65）"]
-        self.assertEqual(partial["coverage"], "partial")
+        certificates = items["临时证书与签名验证（含 ML-DSA-65）"]
+        self.assertEqual(certificates["coverage"], "entrypoint")
         self.assertEqual(
-            partial["entrypoints"], ["xray-reality/tests/xray_rs_client_test.rs"]
+            certificates["entrypoints"],
+            ["xray-reality/tests/xray_rs_client_test.rs", "reality_compat.rs::signed_certificate_completes_handshake"],
         )
         tls = items["标准 TLS security（tcp/ws/httpupgrade/xhttp ×双向）"]
         self.assertEqual(tls["coverage"], "entrypoint")
         self.assertEqual(tls["entrypoints"], ["xray-bin/tests/tls_interop.rs"])
         self.assertEqual(
             items["真实证书路径报错断连（rs 跳过 core 的 Spider 爬取）"]["coverage"],
-            "uncovered",
+            "entrypoint",
         )
 
 

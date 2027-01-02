@@ -182,7 +182,7 @@ fn sign_certificate(
 
 ### 2.3 ML-DSA-65 签名 (可选)
 
-> 配置 `mldsa65Seed` 时证书含 ML-DSA-65 扩展；未配置时证书字节与不含该特性时一致。互通行为 NOT-RUN（当前树无 ML-DSA-65 e2e）。ML-DSA-65 原语为 RustCrypto `ml-dsa`（`crates/xray-crypto/src/mldsa.rs`）：seed keygen 与 circl `NewKeyFromSeed` 等价，签名取确定性模式（对应 circl `SignTo(randomized=false, ctx=nil)`）。证书扩展构造/解析在 `crates/xray-reality/src/cert.rs`，服务端签名在 `crates/xray-reality/src/server_handshake.rs`，客户端验证在 `crates/xray-reality/src/handshake.rs`。
+> 配置 `mldsa65Seed` 时证书含 ML-DSA-65 扩展；未配置时证书字节与不含该特性时一致。ML-DSA-65 原语为 RustCrypto `ml-dsa`（`crates/xray-crypto/src/mldsa.rs`）：seed keygen 与 circl `NewKeyFromSeed` 等价，签名取确定性模式（对应 circl `SignTo(randomized=false, ctx=nil)`）。证书扩展构造/解析在 `crates/xray-reality/src/cert.rs`，服务端签名在 `crates/xray-reality/src/server_handshake.rs`，客户端验证在 `crates/xray-reality/src/handshake.rs`。
 
 当服务端配置了 `mldsa65Seed` 时，会添加后量子签名：
 
