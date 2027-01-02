@@ -16,9 +16,9 @@ libfuzzer-sys = "0.4"
 bytes = "1"
 xray-crypto = { path = "../crates/xray-crypto" }
 xray-tls = { path = "../crates/xray-tls" }
-xray-transport = { path = "../crates/xray-transport" }
+xray-transport = { path = "../crates/xray-transport", features = ["fuzzing"] }
 xray-vless = { path = "../crates/xray-vless" }
-xray-proxy = { path = "../crates/xray-proxy" }
+xray-proxy = { path = "../crates/xray-proxy", features = ["fuzzing"] }
 
 # P0: pre-authentication parsers (client_hello, plain_inbound_heads).
 #

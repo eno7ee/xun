@@ -4,6 +4,16 @@
 libFuzzer,主构建保持 stable、不受影响。根 workspace 的
 `cargo nextest run --workspace` 不覆盖本目录。
 
+harness 与 crate 内部入口的衔接:
+
+- **类型检查进门禁**:`scripts/verify.sh --profile=fast` 在 stable 上对全部 target
+  执行 `cargo check --locked --manifest-path fuzz/Cargo.toml --bins`,只做类型
+  检查,不运行模糊测试;失败时 `failed_step` 为 `fuzz_harness`,`error_code` 为
+  `FUZZ_HARNESS_FAILED`。实际运行模糊测试仍需下文的 nightly 与 cargo-fuzz。
+- **窄出口**:target 用到的 crate 内部入口,经对应 crate 根部的 `fuzzing` 模块
+  转出(现有 `xray_proxy::fuzzing`、`xray_transport::fuzzing`)。该模块由
+  `fuzzing` feature 门控,只在 `fuzz/Cargo.toml` 启用,生产构建不编译这些出口。
+
 ## 覆盖范围与准入标准
 
 REALITY 的威胁模型决定了任意扫描器都会把字节打进**认证前**入口(P0);

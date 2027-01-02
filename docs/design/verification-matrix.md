@@ -21,10 +21,10 @@
 | # | 层 | 复现命令 | 环境 | 参考资产 | 缺资产行为 |
 |---|---|---|---|---|---|
 | 1 | 快速回归 | `cargo nextest run -p xray-crypto -p xray-tls -p xray-reality -E 'not test(test_xray_rs_client)'` | 任意平台 | 无 | – |
-| 2 | workspace 回归（CI 门禁） | `scripts/verify.sh --profile=fast`（ratchet + fmt + clippy/rustdoc `-D warnings` + nextest 快车道）；单 crate 迭代加 `--crate` | Linux（主口径）；Windows 部分编译可跑 | 无 | – |
+| 2 | workspace 回归（CI 门禁） | `scripts/verify.sh --profile=fast`（ratchet + fmt + clippy/rustdoc `-D warnings` + fuzz harness 类型检查 + nextest 快车道）；单 crate 迭代加 `--crate` | Linux（主口径）；Windows 部分编译可跑 | 无 | – |
 | 3 | 指定版本双向互通（发布前门禁） | `scripts/verify.sh --profile=full`（fast + `check-interop.sh --on-missing-asset=fail`）；吞吐变体手动 `--ignored` | Linux | pinned xray-core v26.11.9（`XRAY_CORE_BIN` 覆盖） | **fail loud**（`check-interop.sh` 启动期校验资产与版本，不静默跳过） |
 | 4 | 真实资产对照 | geo：`--test geo_real_assets -- --ignored`；指纹金标重生成：`--test fingerprint_golden -- --ignored` | Linux | geo 资产（`GEO_ASSET_DIR` 覆盖）；金标随仓 | geo 资产缺失 → SKIP（计跳过）；金标重生成属维护动作 |
-| 5 | 负例与 fuzz | malformed 负例含于 #2；`cargo +nightly fuzz run <target> …`（fuzz/README） | Linux | nightly 工具链 + cargo-fuzz | 工具链缺失 → NOT-RUN |
+| 5 | 负例与 fuzz | malformed 负例与 fuzz harness 类型检查含于 #2；`cargo +nightly fuzz run <target> …`（fuzz/README） | Linux | nightly 工具链 + cargo-fuzz | 工具链缺失 → NOT-RUN |
 | 6 | 真实透明网络 | `scripts/tproxy-steering.sh all` | Linux **特权**（root + CAP_SYS_ADMIN + CAP_NET_ADMIN + ip + nft/iptables） | 无（自带拓扑） | 前提缺失 → `all` 在前提检查处失败，层状态 NOT-RUN |
 | 7 | 性能 | `--test perf_baseline` / `mux_interop` / `xhttp_interop` / `udp_perf` / `dns_perf` `-- --ignored` | Linux，release | xray-core（对照项） | 同 #3 |
 | 8 | 长跑与资源 | `--test stress_soak`（10k / soak / fault_load / load_latency_decay 四用例，末者为报告型延迟分布）`-- --ignored`；memory_profile（dhat feature） | Linux，release | 无 / dhat | – |

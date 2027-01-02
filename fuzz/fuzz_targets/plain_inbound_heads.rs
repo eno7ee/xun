@@ -14,7 +14,8 @@
 //! protocol error — never a panic, never an unbounded hang.
 
 use libfuzzer_sys::fuzz_target;
-use xray_proxy::handler::socks::{parse_socks5_destination, socks5_request_needed_len};
+use xray_proxy::fuzzing::{parse_socks5_destination, socks5_request_needed_len};
+use xray_transport::fuzzing::header_contains_token;
 use xray_transport::http_head::{MAX_HANDSHAKE_HEAD, parse_http_head};
 
 fuzz_target!(|data: &[u8]| {
@@ -32,12 +33,12 @@ fuzz_target!(|data: &[u8]| {
                 // lookup and token match so attacker-shaped header names and
                 // values hit the same code the handlers use.
                 for (name, value) in head.headers() {
-                    let _ = (head.get(name), head.contains_token(name, value));
+                    let _ = (head.get(name), header_contains_token(&head, name, value));
                 }
                 let _ = head.get("host");
                 let _ = head.get("Host");
                 let _ = head.get("proxy-authorization");
-                let _ = head.contains_token("connection", "upgrade");
+                let _ = header_contains_token(&head, "connection", "upgrade");
             }
         }
         _ => {

@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+fuzzing = []
+
 [dependencies]
 xray-crypto.workspace = true
 xray-reality.workspace = true
