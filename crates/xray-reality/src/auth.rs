@@ -416,6 +416,24 @@ mod tests {
     }
 
     #[test]
+    fn session_id_aes256_gcm_known_answer_rejects_modified_bytes() {
+        let key = AuthKey::from_bytes([0; 32]);
+        let random = [0; 32];
+        let expected: [u8; 32] =
+            hex::decode("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let plain = decrypt_session_id(&key, &random, &[], &expected).unwrap();
+        assert_eq!(plain.to_bytes(), [0; 16]);
+        for index in [0, 31] {
+            let mut changed = expected;
+            changed[index] ^= 1;
+            assert!(decrypt_session_id(&key, &random, &[], &changed).is_err());
+        }
+    }
+
+    #[test]
     fn test_session_id_wrong_aad_fails() {
         let server_secret = X25519StaticSecret::random();
         let client_secret = X25519StaticSecret::random();

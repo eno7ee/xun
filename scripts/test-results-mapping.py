@@ -93,7 +93,7 @@ class MappingTests(unittest.TestCase):
             for item in group["items"]
             if item["coverage"] != "uncovered"
         ]
-        self.assertEqual(len(covered), 26)
+        self.assertEqual(len(covered), 33)
         expected_by_surface = {}
         for item in covered:
             expected, unknown = VM.expected_from_item(item, module)
@@ -155,6 +155,7 @@ class MappingTests(unittest.TestCase):
             {
                 "xray-reality/src/lib.rs::auth::tests::test_validate_short_id",
                 "xray-reality/src/lib.rs::auth::tests::test_validate_short_id_edge_entries",
+                "xray-bin/tests/reality_compat.rs::unknown_short_id_selects_fallback",
                 "xray-reality/src/lib.rs::auth::tests::test_validate_short_id_trailing_zeros_are_significant",
             },
         )
@@ -174,7 +175,10 @@ class MappingTests(unittest.TestCase):
         freedom = expected_by_surface[
             "freedom 私网/环回黑洞默认（对齐 core，finalRules 覆盖）"
         ]
-        self.assertTrue(all(entry["path"] == "xray-proxy/src/lib.rs" for entry in freedom))
+        self.assertEqual(
+            {entry["path"] for entry in freedom},
+            {"xray-proxy/src/lib.rs", "xray-bin/tests/proxy_compat.rs"},
+        )
         self.assertIn(
             "final_rule::tests::default_block_private_matches_internal_targets",
             {entry["name"] for entry in freedom},
@@ -250,7 +254,7 @@ class MappingTests(unittest.TestCase):
                 expected_ids.update(entry["id"] for entry in expected)
         self.assertEqual(len(ids), 33)
         self.assertEqual(len(set(ids)), 33)
-        self.assertEqual(len(expected_ids), 72)
+        self.assertEqual(len(expected_ids), 86)
 
     def test_document_pinned_matches_local_version_file(self):
         version_file = ROOT / "xray-core-bin" / "VERSION.txt"
@@ -316,6 +320,8 @@ class ReconcileTests(unittest.TestCase):
     def test_partial_row_never_passes_and_fail_beats_missing(self):
         report = self.base_report()
         surface = "XHTTP（双向 + packet-up/downloadSettings 变体）"
+        self.items(report)[surface].update(coverage="partial", partial=True)
+        partial_report = copy.deepcopy(report)
         expected = self.expected_map()[surface]
         tests = [
             test_entry(entry["path"], entry["name"], "PASS")
@@ -326,16 +332,16 @@ class ReconcileTests(unittest.TestCase):
         self.assertTrue(item["partial"])
         self.assertNotEqual(item["status"], "PASS")
         self.assertEqual(item["status"], "NOT-RUN")
-        self.assertEqual(item["result"]["passed"], 8)
-        self.assertEqual(item["result"]["expected"], 8)
-        self.assertEqual(item["result"]["matched"], 8)
+        self.assertEqual(item["result"]["passed"], 9)
+        self.assertEqual(item["result"]["expected"], 9)
+        self.assertEqual(item["result"]["matched"], 9)
         self.assertNotIn("tests", item["result"])
         self.assertNotIn("status", item["result"])
         self.assertNotIn("execution_status", item)
         self.assertNotIn("passed", item)
         self.assertNotIn("complete", item)
 
-        report = self.base_report()
+        report = partial_report
         failing = copy.deepcopy(tests)
         for entry in failing:
             if entry["path"] == "xray-bin/tests/xhttp_interop.rs":

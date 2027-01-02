@@ -101,8 +101,8 @@ XUN: 当前开发版本
 |----|--------|----------|
 | C01 | 临时证书验证 | 连接建立 |
 | C02 | 真实证书检测 | 报错断连（core 该路径伴随 Spider 爬取，rs 有意跳过，见 §2.2 第 6 条） |
-| C03 | 无效证书检测 | 断开连接（端到端 NOT-RUN：当前树无此入口） |
-| C04 | ML-DSA-65 签名验证 | 验证通过（端到端 NOT-RUN：当前树无 mldsa65 e2e） |
+| C03 | 无效证书检测 | 验证密钥不匹配时拒绝握手 |
+| C04 | ML-DSA-65 签名验证 | 配置匹配的验证密钥时握手成功 |
 
 ### 3.3 回落测试
 
@@ -110,7 +110,7 @@ XUN: 当前开发版本
 |----|--------|----------|
 | B01 | 认证失败回落 | 转发到目标网站 |
 | B02 | 回落限速 | 速率符合配置（`limitFallbackUpload`/`limitFallbackDownload`：afterBytes 后按 bytesPerSec 令牌桶节流，burstBytesPerSec 为突发容量） |
-| B03 | 目标网站不可达 | 连接关闭（端到端 NOT-RUN：当前树无此入口） |
+| B03 | 目标网站不可达 | 连接关闭 |
 
 ### 3.4 协议字节差分（golden 向量）
 
@@ -134,13 +134,13 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 |----|--------|------|----------|
 | vless.reality | REALITY 握手与会话认证（双向） | F01、F03 | `xray-reality/tests/xray_rs_client_test.rs`（rs→core）；`xray-bin/tests/mux_interop.rs`、`xudp_interop.rs`（core→rs 的 REALITY 通道） |
 | vless.mlkem | ML-KEM 混合密钥交换（≥v26.10.17 服务端强制 share） | F02 | `xray-reality/tests/xray_rs_client_test.rs`（v26.11.9 core 服务端强制 share） |
-| vless.certificates | 临时证书与签名验证（含 ML-DSA-65） | C01、C04 | C01 随 `xray-reality/tests/xray_rs_client_test.rs`（REALITY interop）；C04 NOT-RUN（当前树无 ML-DSA-65 e2e） |
+| vless.certificates | 临时证书与签名验证（含 ML-DSA-65） | C01、C04 | C01 `xray-reality/tests/xray_rs_client_test.rs`；C04 `reality_compat.rs::signed_certificate_completes_handshake`（XUN 本地） |
 | vless.vision | Vision 流控（双向） | — | `transport_interop.rs`（TCP Vision 双向）；XUDP 的 Vision 形态见 `xudp_interop.rs` |
 | vless.mux | mux.cool TCP 流复用（双向） | — | `mux_interop.rs` |
 | vless.xudp | XUDP（666 独立形态 + 9527 共享隧道，双向） | — | `xudp_interop.rs` |
 | vless.udp_datagram | VLESS UDP datagram（command=2 长度前缀） | G03 | `xray-bin/tests/udp_datagram.rs`（本地回环）、`udp_interop.rs`（双向互通，核对命令字） |
 | vless.ws_httpupgrade | WebSocket / HTTPUpgrade（security=none 四臂） | — | `transport_interop.rs`（WebSocket / HTTPUpgrade security=none 双向四臂） |
-| vless.xhttp | XHTTP（双向 + packet-up/downloadSettings 变体） | — | `xhttp_interop.rs`（双向 packet-up/download、REALITY/plain）；变体容错 NOT-RUN |
+| vless.xhttp | XHTTP（双向 + packet-up/downloadSettings 变体） | — | `xhttp_interop.rs`；`proxy_compat.rs::packet_up_rejects_stream_shapes_then_accepts_a_packet` |
 | vless.tls | 标准 TLS security（tcp/ws/httpupgrade/xhttp ×双向） | — | `xray-bin/tests/tls_interop.rs`（XHTTP 使用 stream-one，验证并发往返与连接释放） |
 | vless.reality_outbound | REALITY 客户端出站（上行不等待响应头） | — | `reality_routes.rs::ordinary_reality_uplink_reaches_echo` |
 | vless.fallback_relay | 回落中继字节透明（传输面） | B01 | `reality_routes.rs::fallback_matches_direct_echo_byte_for_byte` |
@@ -153,28 +153,28 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 | ID | 行为面 | 运行入口 |
 |----|--------|----------|
 | config.network_raw | `network: "raw"` 归一化为 `"tcp"` | `xray-bin/tests/inspection.rs::show_materializes_defaults_sources_and_redacts_secrets` |
-| config.fallback_dest_alias | 回落目标 `dest`/`target` 双名接受 | `xudp_interop.rs`（使用 target）、`transport_interop.rs`（使用 dest）；别名等价性专项测试 NOT-RUN |
+| config.fallback_dest_alias | 回落目标 `dest`/`target` 双名接受 | `xudp_interop.rs`（使用 target）、`transport_interop.rs`（使用 dest）；`reality_compat.rs::target_and_dest_relay_identical_payloads` |
 | config.reality_public_key | REALITY 客户端公钥字段优先级 | `reality_password_precedes_public_key_when_nonempty` |
 | config.version_range | `minClientVer`/`maxClientVer` 配置链端到端 | `xray-reality/src/auth.rs::test_validate_version_range`；`reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback` |
 | config.share_pqv | VLESS 分享链接 `pqv`（REALITY `mldsa65Verify`）编解码与导入 | `generation.rs::post_quantum_share_link_round_trips_into_valid_client` |
-| config.http_parity | 同一 fixtures 下 rs↔core HTTP 入站平价 | NOT-RUN（当前树无此 e2e） |
-| config.final_rule | freedom 私网/环回黑洞默认（对齐 core，`finalRules` 覆盖） | `xray-proxy/src/final_rule.rs`（默认规则与配置解析单测）；双端默认行为对照 NOT-RUN |
+| config.http_parity | 同一 fixtures 下 rs↔core HTTP 入站平价 | `proxy_compat.rs::http_forward_and_connect_match_core`（GET 和 CONNECT） |
+| config.final_rule | freedom 私网/环回黑洞默认（对齐 core，`finalRules` 覆盖） | `xray-proxy/src/final_rule.rs`；`proxy_compat.rs::freedom_blocks_loopback_until_explicitly_allowed` |
 | config.security_unknown | `security` 未知取值编译期报错（fail-closed） | `xray-bin/tests/inspection.rs::password_none_does_not_rewrite_legal_security_or_hints` |
 
 ### 4.3 错误行为
 
 | ID | 行为面 | 用例 | 运行入口 |
 |----|--------|------|----------|
-| error.short_id | 无效 ShortId → 回落 | F04 | `xray-reality/src/auth.rs`（内联 `test_validate_short_id*`）；回落 e2e NOT-RUN |
-| error.timestamp | 时间戳超窗 → 回落 | F05 | `xray-reality/src/auth.rs`（内联 `test_validate_timestamp`）；回落 e2e NOT-RUN |
-| error.auth_decrypt | 无效 auth/解密失败/密文被改 → 回落（触发面） | B01 | `xray-reality/src/auth.rs`（内联 `test_session_id_wrong_aad_fails`）；KAT 篡改臂与回落 e2e NOT-RUN |
+| error.short_id | 无效 ShortId → 回落 | F04 | `xray-reality/src/auth.rs`；`reality_compat.rs::unknown_short_id_selects_fallback` |
+| error.timestamp | 时间戳超窗 → 回落 | F05 | `xray-reality/src/auth.rs`；`reality_compat.rs::expired_client_time_selects_fallback` |
+| error.auth_decrypt | 无效 auth/解密失败/密文被改 → 回落（触发面） | B01 | `xray-reality/src/auth.rs`（密文、标签和附加数据校验）；`reality_compat.rs::different_server_key_selects_fallback` |
 | error.version_range | 客户端版本号区间路由 | F06 | `xray-reality/src/auth.rs::test_validate_version_range`；`reality_routes.rs::client_version_range_routes_outside_bounds_to_fallback` |
-| error.real_certificate | 真实证书路径报错断连（rs 跳过 core 的 Spider 爬取） | C02 | 无专用端到端运行用例 |
-| error.invalid_certificate | 无效证书检测断连 | C03 | NOT-RUN（当前树无此 e2e） |
-| error.garbage_bytes | 垃圾字节注入仅关闭单连接 | — | NOT-RUN（当前树无此 e2e） |
-| error.fallback_rate_limit | 回落限速 | B02 | NOT-RUN（当前树无此 e2e） |
-| error.fallback_unreachable | 回落目标不可达 → 连接关闭 | B03 | NOT-RUN（当前树无此 e2e） |
-| error.xhttp_variant_mismatch | XHTTP 变体错配容错（fail-closed） | — | NOT-RUN（当前树无此 e2e） |
+| error.real_certificate | 真实证书路径报错断连（rs 跳过 core 的 Spider 爬取） | C02 | `reality_compat.rs::ordinary_tls_certificate_closes_proxy_route` |
+| error.invalid_certificate | 无效证书检测断连 | C03 | `reality_compat.rs::mismatched_certificate_verifier_rejects_handshake` |
+| error.garbage_bytes | 垃圾字节注入仅关闭单连接 | — | `proxy_compat.rs::invalid_protocol_closes_only_the_affected_connection` |
+| error.fallback_rate_limit | 回落限速 | B02 | `reality_compat.rs::fallback_observes_configured_upload_and_download_rates` |
+| error.fallback_unreachable | 回落目标不可达 → 连接关闭 | B03 | `reality_compat.rs::unreachable_target_closes_fallback_connection` |
+| error.xhttp_variant_mismatch | XHTTP 变体错配容错（fail-closed） | — | `proxy_compat.rs::packet_up_rejects_stream_shapes_then_accepts_a_packet` |
 
 ## 5. 测试入口与执行
 

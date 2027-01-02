@@ -127,6 +127,8 @@ transport_interop                       19720-19739 (base ports 19720, 19723,
                                         SOCKS; TLS target 19738; unbound dest
                                         19739)
 reality_routes                          19680-19689
+reality_compat                          19900-19914, 19923
+proxy_compat                            19915-19922
 udp_interop                             19690-19693
 tls_interop                             19740-19763 (base ports 19740, 19743,
                                         19746, 19749, 19752, 19755, 19758,
