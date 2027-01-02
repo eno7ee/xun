@@ -137,7 +137,7 @@ def self_test():
         "varint（RFC 9000 §16）> 65535 拒绝。",
         "详见 RFC 8484 §4.1。",
         "复现：scripts/verify.sh --profile=fast",
-        "入口：crates/xray-bin/tests/geo_routing_e2e.rs",
+        "入口：crates/xray-bin/tests/geo_real_assets.rs",
         "core 侧见 xray-core-src/proxy/proxy.go:636-654",
         "└── docs/",
         "target 清单与准入表见 `fuzz/README.md`。",

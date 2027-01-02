@@ -20,7 +20,7 @@
 //!
 //! Ports (avoid every other test file): XUN SOCKS 19340; the fake
 //! nameserver binds an ephemeral port — the test owns the process that
-//! configures it, like the fake upstreams in dns_freedom_e2e/dns_hijack_e2e.
+//! configures it.
 //! Run: `cargo test --release -p xray-bin --test dns_perf -- --ignored --nocapture`.
 
 use std::collections::HashMap;

@@ -167,9 +167,6 @@ threading.Event().wait()
 PY
 )
 
-# Six-arm driver: runs in the client namespace. Output contract (asserted
-# by tests/xray-bin/tests/tproxy_steering.rs): one "ARM <name>: PASS|FAIL"
-# line per arm, then a final "VERIFICATION: PASS|FAIL"; exit 0 iff PASS.
 DRIVER_PY=$(cat <<'PY'
 """Six-arm roundtrip verification for the steering topology.
 

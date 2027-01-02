@@ -14,7 +14,7 @@ use std::process::Child;
 /// Kills and reaps a child process when dropped.
 pub struct ProcessGuard {
     /// The spawned child; visible to the test binary so single-consumer
-    /// extensions (e.g. exit polling in `vision_interop`) can reach it.
+    /// extensions can reach it.
     pub(crate) child: Child,
 }
 

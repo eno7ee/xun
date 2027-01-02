@@ -856,8 +856,7 @@ fn test_source_port_dimension() {
 
 /// A fake UDP nameserver on an ephemeral port: counts every parsed query
 /// per family (A / AAAA) and answers from the canned lists (an empty list
-/// means an empty answer). Wire format mirrors the e2e fake in `dns_freedom_e2e.rs`:
-/// RFC 1035 with pointer-name records.
+/// means an empty answer). Uses RFC 1035 with pointer-name records.
 async fn spawn_counting_dns(
     v4: &[Ipv4Addr],
     v6: &[Ipv6Addr],

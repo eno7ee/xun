@@ -1,6 +1,8 @@
 # 贡献指南
 
-从 `main` 创建 `feat/`、`fix/`、`perf/`、`refactor/`、`build/`、`ci/` 或 `docs/` 短分支。每个 PR 聚焦一个行为，说明动机、验证结果和未覆盖的平台。门禁通过后 Squash Merge。
+开发前确认工作区干净，执行 `git-id status` 核对身份。切换到 `main` 后执行 `git pull --ff-only origin main`，再用 `git switch -c <类型>/<主题>` 创建短分支。类型选用 `feat`、`fix`、`test`、`perf`、`refactor`、`build`、`ci`、`docs` 或 `chore`，主题用英文小写单词，以连字符分隔，例如 `test/reality-routes`。
+
+每个 PR 聚焦一个行为，说明动机、验证结果和未覆盖的平台。合并前同步最新 `main`，等待 Linux 和 Windows 必需检查通过后 Squash Merge。合并后切回 `main`，再次执行 `git pull --ff-only origin main`。下一项工作另建分支，不复用已合并的分支。
 
 首次克隆后核对已有 Git Hooks，再执行 `scripts/setup-hooks.sh`。提交遵循 [AGENTS.md](AGENTS.md)：Conventional Commits 中文主题，正文包含 `行为变化：` 和 `验收：`。不要提交个人配置、令牌、真实链接或构建产物。
 
