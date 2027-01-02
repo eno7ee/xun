@@ -96,7 +96,7 @@ fn doctor_missing_config_has_stable_code_location_and_repair_hint() {
     assert_eq!(failure["path"], path_str(&missing));
     let hint = failure["hint"].as_str().unwrap_or_default();
     assert!(
-        hint.contains("genconfig -i -o") && hint.contains("--help"),
+        hint.contains("genconfig --help") && hint.contains("import --help"),
         "{hint}"
     );
 

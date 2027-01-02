@@ -40,10 +40,12 @@ class LocalVerification(unittest.TestCase):
             tool.write_text("""#!/bin/sh
 case "$*" in
   -vV) echo 'rustc 1.2.3 (test)' ;;
-  *--version|metadata*) echo "version ${VERSION:-1}" ;;
+  metadata*) echo '{"workspace_members":["a","b"],"packages":[{"id":"a","name":"xray-reality"},{"id":"b","name":"xray-bin"}]}' ;;
+  *--version) echo "version ${VERSION:-1}" ;;
   *) echo "$*" >> "$HOME/trace"
      case "$*" in
        *"test(=soak_long_run)"*) printf '%s\\n' "${SOAK_SECS:-}" >> "$HOME/soak-trace" ;;
+       nextest*) echo " Summary [ 0.01s] ${SUMMARY:-2 tests run: 2 passed, 1 skipped}" >&2 ;;
      esac
      if [ -n "${CARGO_FAIL_MATCH:-}" ]; then
        case "$*" in *"$CARGO_FAIL_MATCH"*) exit 1 ;; esac
@@ -56,6 +58,7 @@ esac
         docker = base / "docker"
         docker.write_text("""#!/bin/sh
 echo "$*" >> "$HOME/docker-trace"
+if [ "$*" = "compose version" ]; then exit "${COMPOSE_VERSION_RC:-0}"; fi
 [ -z "${DOCKER_RC:-}" ] || exit "$DOCKER_RC"
 """)
         docker.chmod(0o755)
@@ -97,6 +100,9 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
 
     def test_doctor_is_not_a_gate(self):
         self.assertEqual(self.verify("--doctor")["status"], "PASS")
+        report = self.verify("--doctor", "--profile=ci", COMPOSE_VERSION_RC="1", ok=False)
+        self.assertEqual(report["target_profile"], "ci")
+        self.assertIn("docker compose version", report["failed"])
         self.input.write_text('channel = "9.9.9"')
         self.assertIn("rust-toolchain.toml", self.verify("--doctor", ok=False)["failed"])
         self.assertFalse(self.trace.exists())
@@ -106,7 +112,9 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         self.assertEqual(self.verify("--reuse-fast")["fast"], "PASS")
         first = self.trace.read_text()
         self.assertIn("nextest run", first)
-        self.assertEqual(self.verify("--reuse-fast")["fast"], "REUSED")
+        reused = self.verify("--reuse-fast")
+        self.assertEqual(reused["fast"], "REUSED")
+        self.assertIsNone(reused["tests"])
         self.assertEqual(self.trace.read_text(), first)
         self.assertEqual(self.verify()["fast"], "PASS")
         self.assertEqual(self.trace.read_text(), first * 2)
@@ -168,8 +176,28 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, str(self.root / "xray-core-bin/xray"))
 
+    def test_unknown_crate_stops_before_fast(self):
+        report = self.verify("--crate=xray-realty", ok=False)
+        self.assertEqual(report["error_code"], "UNKNOWN_CRATE")
+        self.assertIn("xray-reality", report["detail"])
+        self.assertEqual(report["fast"], "NOT-RUN")
+        self.assertFalse(self.trace.exists())
+
+    def test_nextest_summary_preserves_status_and_unknown_counts(self):
+        report = self.verify("--crate=xray-reality", SUMMARY="unrecognized")
+        self.assertIsNone(report["tests"])
+        report = self.verify("--crate=xray-reality", SUMMARY="3 tests run: 2 passed, 1 failed, 0 skipped",
+                             CARGO_FAIL_MATCH="nextest run", ok=False)
+        self.assertEqual(report["error_code"], "TESTS_FAILED")
+        self.assertEqual(report["tests"], {"passed": 2, "failed": 1, "skipped": 0})
+
     def test_crate_fast_keeps_workspace_exclusions_and_bin_manifest(self):
-        self.verify("--crate=xray-reality")
+        report = self.verify("--crate=xray-reality")
+        self.assertEqual(report["scope"], "crate")
+        self.assertEqual(report["crate"], "xray-reality")
+        self.assertEqual(report["schema_version"], 1)
+        self.assertGreaterEqual(report["duration_ms"], 0)
+        self.assertEqual(report["tests"], {"passed": 2, "failed": 0, "skipped": 1})
         trace = self.trace.read_text()
         self.assertIn("-p xray-reality -E not test(test_xray_rs_client)", trace)
         self.assertNotIn("--workspace", trace)
@@ -180,7 +208,7 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         trace = self.trace.read_text()
         self.assertIn(
             "-p xray-bin --bin xun --test branding --test generation "
-            "--test inspection --test cli_management --test status --test doctor",
+            "--test inspection --test cli_management --test status --test doctor --test udp_datagram",
             trace,
         )
         self.assertIn("-p xray-bin --test stress_soak", trace)
@@ -287,12 +315,18 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         self.assertEqual(result.returncode, 1, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["failed_layer"], "ci")
-        self.assertEqual(report["failed_step"], "compose_config")
-        self.assertEqual(report["error_code"], "COMPOSE_CONFIG_FAILED")
+        self.assertEqual(report["failed_step"], "compose_version")
+        self.assertEqual(report["error_code"], "COMPOSE_UNAVAILABLE")
+        self.assertEqual(report["fast"], "NOT-RUN")
+        self.assertFalse(self.trace.exists())
 
     def test_fast_keeps_relay_lib_and_linux_stress_soak_non_ignored_only(self):
         self.clear_traces()
-        self.assertEqual(self.verify()["fast"], "PASS")
+        report = self.verify()
+        self.assertEqual(report["fast"], "PASS")
+        self.assertEqual(report["scope"], "workspace")
+        self.assertIsNone(report["crate"])
+        self.assertEqual(report["tests"], {"passed": 6, "failed": 0, "skipped": 3})
         trace = self.trace.read_text()
         self.assertIn(
             "nextest run --locked --no-fail-fast --workspace --exclude xray-bin -E not test(test_xray_rs_client)",
@@ -433,13 +467,15 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
 
     def test_local_profiles_reject_incompatible_options(self):
         for profile in ("quick", "soak", "soak-release"):
+            report = self.verify("--doctor", f"--profile={profile}")
+            self.assertEqual(report["target_profile"], profile)
+            self.assertFalse(self.soak_trace.exists())
             for option in (
                 "--tag=v1.2.3",
                 "--crate=xray-bin",
                 "--results=target/results.json",
                 "--assets-dir=/tmp/assets",
                 "--reuse-fast",
-                "--doctor",
             ):
                 with self.subTest(profile=profile, option=option):
                     self.clear_traces()

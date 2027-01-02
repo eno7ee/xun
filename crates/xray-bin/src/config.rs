@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 
 pub use xray_proxy::config::{
     Config, InboundConfig, LogConfig, OutboundConfig, RealitySettings, StreamSettings,
@@ -118,18 +118,42 @@ pub(crate) fn load_snapshot<P: AsRef<Path>>(path: P) -> Result<(Config, serde_js
     parse_config_with_snapshot(&content, path)
 }
 
+pub(crate) fn missing_hint() -> &'static str {
+    use std::io::{IsTerminal, stderr, stdin};
+    setup_hint(stdin().is_terminal() && stderr().is_terminal())
+}
+
+fn setup_hint(interactive: bool) -> &'static str {
+    if interactive {
+        "Select an existing file with `-c <path>` or create one with `xun -c <path> init`"
+    } else {
+        "Select an existing file with `-c <path>`; for scripted setup see `xun genconfig --help` or `xun import --help`"
+    }
+}
+
 pub(crate) fn not_found_error(path: &Path) -> anyhow::Error {
-    anyhow!(
-        "configuration file not found: {}\nhint: create one with `xun genconfig -i -o \"{}\"`, or see `xun --help`",
-        path.display(),
-        path.display()
+    std::io::Error::new(
+        ErrorKind::NotFound,
+        format!(
+            "configuration file not found: \"{}\"\nhint: {}",
+            path.display(),
+            missing_hint()
+        ),
     )
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn setup_guidance_matches_terminal_availability() {
+        assert!(setup_hint(true).contains("xun -c <path> init"));
+        assert!(!setup_hint(false).contains(" init"));
+        assert!(setup_hint(false).contains("xun import --help"));
+    }
 
     fn temp_config(name: &str, content: &str) -> std::path::PathBuf {
         let nonce = SystemTime::now()

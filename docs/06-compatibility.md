@@ -57,7 +57,7 @@ XUN: 当前开发版本
 14. 控制面 API 配置：XUN 使用顶层 `api.listen`（必填）与 `api.token` 直接监听本地 HTTP/1.1/gRPC 面，配置块缺省关闭；`api.listen` 是 XUN 自有语义，不是 xray-core 的 `api.tag`/`api.services` 加 dokodemo-door 路由暴露方式。上游 `api.tag`/`api.services` 不被解释（配置检查给出未实现警告，`--strict` 可将其视为失败）。XUN 额外提供受同一 Bearer 鉴权的 `GET /status` 只读状态快照与豁免鉴权的 `/readyz`。
 15. 入站 `tag`：多个入站共享同一显式 tag，或存在多个空 tag 时，配置编译期拒绝并报告冲突下标；单个空 tag 合法可用，处理器注册与按 tag 索引的嗅探表不会静默覆盖。
 16. VLESS 出站配置：`settings.vnext` 与 `settings.vnext[0].users` 各自仅接受恰好一项，空数组或多项在配置编译期拒绝（与上游单成员约束一致）；不提供多 vnext 或多用户负载均衡。
-17. 配置编译期拒绝以下组合而非静默接受：同一传输上精确相同的非零监听端点（含 `api.listen` 与 TCP 入站冲突）；VLESS 入站 `settings.clients` 内重复的客户端 UUID；明文 VLESS 使用 `xtls-rprx-vision`（Vision 仅允许 REALITY raw）；`minClientVer` 大于 `maxClientVer` 的反向版本范围；XHTTP 出站经 HTTP/1.1 使用 `stream-one`/`stream-up`（这两种模式要求 HTTP/2，不降级为 packet-up）。
+17. 配置编译期拒绝以下组合：同一传输上重叠的非零监听端点（含 `api.listen` 与 TCP 入站冲突）；VLESS 入站 `settings.clients` 内重复的客户端 UUID；明文 VLESS 使用 `xtls-rprx-vision`（Vision 仅允许 REALITY raw）；`minClientVer` 大于 `maxClientVer` 的反向版本范围；XHTTP 出站经 HTTP/1.1 使用 `stream-one`/`stream-up`（这两种模式要求 HTTP/2，不降级为 packet-up）。通配地址覆盖同族所有地址，显式设置 `sockopt.v6only: false` 的 `::` 还覆盖 IPv4；未设置时，跨族绑定能否共存由系统决定。
 
 ### 2.3 刻意不实现的项
 
@@ -138,7 +138,7 @@ pinned xray-core v26.11.9 在明文 VLESS 链路（`security=none`）上发出�
 | vless.vision | Vision 流控（双向） | — | `transport_interop.rs`（TCP Vision 双向）；XUDP 的 Vision 形态见 `xudp_interop.rs` |
 | vless.mux | mux.cool TCP 流复用（双向） | — | `mux_interop.rs` |
 | vless.xudp | XUDP（666 独立形态 + 9527 共享隧道，双向） | — | `xudp_interop.rs` |
-| vless.udp_datagram | VLESS UDP datagram（command=2 长度前缀） | — | NOT-RUN（当前树无 command=2 e2e） |
+| vless.udp_datagram | VLESS UDP datagram（command=2 长度前缀） | G03 | `xray-bin/tests/udp_datagram.rs`（XUN 本地回环往返，未覆盖跨实现互通） |
 | vless.ws_httpupgrade | WebSocket / HTTPUpgrade（security=none 四臂） | — | `transport_interop.rs`（WebSocket / HTTPUpgrade security=none 双向四臂） |
 | vless.xhttp | XHTTP（双向 + packet-up/downloadSettings 变体） | — | `xhttp_interop.rs`（双向 packet-up/download、REALITY/plain）；变体容错 NOT-RUN |
 | vless.tls | 标准 TLS security（tcp/ws/httpupgrade/xhttp ×双向） | — | `xray-bin/tests/tls_interop.rs`（XHTTP 使用 stream-one，验证并发往返与连接释放） |

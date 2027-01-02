@@ -191,7 +191,7 @@ impl ConfigGenerator {
             cipher_preference: None,
             mldsa65_seed: None,
             mldsa65_verify: None,
-            log_level: "warning".to_string(),
+            log_level: xray_proxy::config::DEFAULT_LOG_LEVEL.to_string(),
             server_addr: None,
             public_port: None,
         }
@@ -688,7 +688,7 @@ fn requested_log_level(options: &GenConfigOptions) -> String {
         .as_deref()
         .map(str::trim)
         .filter(|level| !level.is_empty())
-        .unwrap_or("warning")
+        .unwrap_or(xray_proxy::config::DEFAULT_LOG_LEVEL)
         .to_string()
 }
 

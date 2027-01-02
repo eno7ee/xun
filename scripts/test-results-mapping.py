@@ -93,7 +93,7 @@ class MappingTests(unittest.TestCase):
             for item in group["items"]
             if item["coverage"] != "uncovered"
         ]
-        self.assertEqual(len(covered), 22)
+        self.assertEqual(len(covered), 23)
         expected_by_surface = {}
         for item in covered:
             expected, unknown = VM.expected_from_item(item, module)
@@ -247,7 +247,7 @@ class MappingTests(unittest.TestCase):
                 expected_ids.update(entry["id"] for entry in expected)
         self.assertEqual(len(ids), 33)
         self.assertEqual(len(set(ids)), 33)
-        self.assertEqual(len(expected_ids), 65)
+        self.assertEqual(len(expected_ids), 66)
 
     def test_document_pinned_matches_local_version_file(self):
         version_file = ROOT / "xray-core-bin" / "VERSION.txt"

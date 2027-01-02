@@ -231,6 +231,242 @@ fn listen_conflict_rules_allow_port_zero_transports_and_distinct_ips() {
 }
 
 #[test]
+fn listen_overlap_detection_covers_wildcards_dual_stack_and_api() {
+    let wildcard_tcp = config(json!([
+        {
+            "tag": "wild",
+            "listen": "0.0.0.0",
+            "port": 12020,
+            "protocol": "socks",
+            "settings": {}
+        },
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12020,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert_conflict(&wildcard_tcp, "inbounds[0]", "inbounds[1]", "TCP");
+
+    let reverse_wildcard_tcp = config(json!([
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12021,
+            "protocol": "socks",
+            "settings": {}
+        },
+        {
+            "tag": "wild",
+            "listen": "0.0.0.0",
+            "port": 12021,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert_conflict(&reverse_wildcard_tcp, "inbounds[0]", "inbounds[1]", "TCP");
+
+    let wildcard_udp = config(json!([
+        {
+            "tag": "wild",
+            "listen": "0.0.0.0",
+            "port": 12022,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "network": "udp",
+                "rewriteAddress": "127.0.0.1",
+                "rewritePort": 8080
+            }
+        },
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12022,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "network": "udp",
+                "rewriteAddress": "127.0.0.1",
+                "rewritePort": 8080
+            }
+        }
+    ]));
+    assert_conflict(&wildcard_udp, "inbounds[0]", "inbounds[1]", "UDP");
+
+    let ipv6_wildcard_udp = config(json!([
+        {
+            "tag": "wild",
+            "listen": "::",
+            "port": 12023,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "network": "udp",
+                "rewriteAddress": "127.0.0.1",
+                "rewritePort": 8080
+            }
+        },
+        {
+            "tag": "local",
+            "listen": "::1",
+            "port": 12023,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "network": "udp",
+                "rewriteAddress": "127.0.0.1",
+                "rewritePort": 8080
+            }
+        }
+    ]));
+    assert_conflict(&ipv6_wildcard_udp, "inbounds[0]", "inbounds[1]", "UDP");
+
+    let dual_stack = config(json!([
+        {
+            "tag": "wild",
+            "listen": "::",
+            "port": 12024,
+            "protocol": "socks",
+            "settings": {},
+            "streamSettings": {"sockopt": {"v6only": false}}
+        },
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12024,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert_conflict(&dual_stack, "inbounds[0]", "inbounds[1]", "TCP");
+
+    let ipv6_only = config(json!([
+        {
+            "tag": "wild",
+            "listen": "::",
+            "port": 12025,
+            "protocol": "socks",
+            "settings": {},
+            "streamSettings": {"sockopt": {"v6only": true}}
+        },
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12025,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert!(ipv6_only.compile().is_ok());
+    assert!(ipv6_only.validate_detailed().is_empty());
+
+    let explicit_v6_only = config(json!([
+        {
+            "tag": "wild",
+            "listen": "::",
+            "port": 12026,
+            "protocol": "socks",
+            "settings": {},
+            "streamSettings": {"sockopt": {"v6only": true}}
+        },
+        {
+            "tag": "v6",
+            "listen": "::1",
+            "port": 12026,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert_conflict(&explicit_v6_only, "inbounds[0]", "inbounds[1]", "TCP");
+
+    let distinct_families = config(json!([
+        {
+            "tag": "wild",
+            "listen": "::",
+            "port": 12027,
+            "protocol": "socks",
+            "settings": {},
+            "streamSettings": {"sockopt": {"v6only": true}}
+        },
+        {
+            "tag": "local",
+            "listen": "127.0.0.1",
+            "port": 12027,
+            "protocol": "http",
+            "settings": {}
+        },
+        {
+            "tag": "doko",
+            "listen": "::",
+            "port": 12027,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "network": "udp",
+                "rewriteAddress": "127.0.0.1",
+                "rewritePort": 8080
+            }
+        }
+    ]));
+    assert!(distinct_families.compile().is_ok());
+    assert!(distinct_families.validate_detailed().is_empty());
+
+    let mut api_wildcard = config(json!([{
+        "tag": "local",
+        "listen": "127.0.0.1",
+        "port": 12028,
+        "protocol": "socks",
+        "settings": {}
+    }]));
+    api_wildcard.api = Some(serde_json::from_value(json!({"listen": "0.0.0.0:12028"})).unwrap());
+    assert_conflict(&api_wildcard, "api.listen", "inbounds[0]", "TCP");
+
+    let mut api_ipv6_only = config(json!([{
+        "tag": "local",
+        "listen": "127.0.0.1",
+        "port": 12029,
+        "protocol": "socks",
+        "settings": {}
+    }]));
+    api_ipv6_only.api = Some(serde_json::from_value(json!({"listen": "[::]:12029"})).unwrap());
+    assert!(api_ipv6_only.compile().is_ok());
+    assert!(api_ipv6_only.validate_detailed().is_empty());
+
+    let mut api_v6_inbound = config(json!([{
+        "tag": "wild",
+        "listen": "::",
+        "port": 12030,
+        "protocol": "socks",
+        "settings": {},
+        "streamSettings": {"sockopt": {"v6only": false}}
+    }]));
+    api_v6_inbound.api = Some(serde_json::from_value(json!({"listen": "0.0.0.0:12030"})).unwrap());
+    assert_conflict(&api_v6_inbound, "api.listen", "inbounds[0]", "TCP");
+
+    let ipv4_wildcard_v6 = config(json!([
+        {
+            "tag": "wild",
+            "listen": "0.0.0.0",
+            "port": 12032,
+            "protocol": "socks",
+            "settings": {}
+        },
+        {
+            "tag": "v6",
+            "listen": "::1",
+            "port": 12032,
+            "protocol": "http",
+            "settings": {}
+        }
+    ]));
+    assert!(ipv4_wildcard_v6.compile().is_ok());
+    assert!(ipv4_wildcard_v6.validate_detailed().is_empty());
+
+    let mut api_udp = config(json!([dokodemo("udp", 12031)]));
+    api_udp.api = Some(serde_json::from_value(json!({"listen": "0.0.0.0:12031"})).unwrap());
+    assert!(api_udp.compile().is_ok());
+    assert!(api_udp.validate_detailed().is_empty());
+}
+
+#[test]
 fn vless_flow_matrix_matches_carriers() {
     for flow in [json!(null), json!(""), json!("none")] {
         let plain = plain_vless(flow.clone());

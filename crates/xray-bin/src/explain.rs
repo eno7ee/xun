@@ -85,13 +85,7 @@ async fn explain(args: &ExplainArgs, config_path: &Path) -> Result<RouteExplanat
     let inbound = args
         .inbound
         .clone()
-        .or_else(|| {
-            config
-                .inbounds
-                .iter()
-                .map(|i| i.tag.clone())
-                .find(|tag| !tag.is_empty())
-        })
+        .or_else(|| config.inbounds.first().map(|i| i.tag.clone()))
         .unwrap_or_default();
 
     let invalid = |error| Failure::new("invalid_argument", error);
@@ -160,7 +154,11 @@ fn render_text(out: &RouteExplanation) -> String {
         ),
         None => out.premises.dns.mode.to_string(),
     };
-    text.push_str(&format!("  dns: {dns}\n"));
+    if let Some(error) = &out.premises.dns.error {
+        text.push_str(&format!("  dns: {} ({error})\n", out.premises.dns.mode));
+    } else {
+        text.push_str(&format!("  dns: {dns}\n"));
+    }
     let sniffing = &out.premises.sniffing;
     if sniffing.enabled {
         let overrides = if sniffing.dest_override.is_empty() {

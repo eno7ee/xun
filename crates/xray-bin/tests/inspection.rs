@@ -105,6 +105,138 @@ fn versioned(path: &Path, args: &[&str], command: &str, exit: i32, code: Option<
 }
 
 #[test]
+fn strict_validation_rejects_wildcard_overlap_in_either_order() {
+    let dir = TempDir::new("listen-overlap");
+    let mut config = base_config();
+    config["inbounds"].as_array_mut().unwrap().push(json!({
+        "listen":"0.0.0.0", "port":1080, "protocol":"http", "tag":"wildcard"
+    }));
+    for _ in 0..2 {
+        let path = dir.write_json("listen.json", &config);
+        let (output, report) = validate_json(&path, &["--strict"]);
+        assert!(!output.status.success());
+        let issues = report["issues"].to_string();
+        for expected in ["inbounds[0]", "inbounds[1]", "TCP"] {
+            assert!(issues.contains(expected), "{report}");
+        }
+        config["inbounds"].as_array_mut().unwrap().reverse();
+    }
+    config["inbounds"][1]["port"] = json!(1081);
+    let path = dir.write_json("distinct.json", &config);
+    assert!(validate_json(&path, &["--strict"]).0.status.success());
+}
+
+#[test]
+fn explain_defaults_to_the_first_even_when_its_tag_is_empty() {
+    let dir = TempDir::new("first-inbound");
+    let mut config = base_config();
+    config["inbounds"][0]["tag"] = json!("");
+    config["inbounds"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"listen":"127.0.0.1","port":1081,"protocol":"socks","tag":"second"}));
+    config["outbounds"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"protocol":"blackhole","tag":"other"}));
+    config["routing"] = json!({"rules":[{"inboundTag":["second"],"outboundTag":"other"}]});
+    let path = dir.write_json("test.json", &config);
+    let replay = |extra: &[&str]| {
+        let mut args = vec!["explain", "--to", "example.test:443"];
+        args.extend_from_slice(extra);
+        versioned(&path, &args, "explain", 0, None)
+    };
+    let default = replay(&[]);
+    assert_eq!(default, replay(&["--inbound", ""]));
+    assert_eq!(default["decision"]["outbound"], "direct");
+    assert_eq!(
+        replay(&["--inbound", "second"])["decision"]["outbound"],
+        "other"
+    );
+}
+
+#[test]
+fn static_dns_explain_is_stable_across_processes_and_reports_actual_resolution() {
+    let dir = TempDir::new("hosts-order");
+    let mut config = base_config();
+    config["outbounds"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"protocol":"blackhole","tag":"other"}));
+    let replay = |config: &Value| {
+        let path = dir.write_json("test.json", config);
+        versioned(
+            &path,
+            &["explain", "--to", "app.example.test:443", "--resolve"],
+            "explain",
+            0,
+            None,
+        )
+    };
+    let unused = replay(&config);
+    assert!(unused["premises"]["dns"].get("resolved").is_none());
+    assert!(unused["premises"]["dns"]["error"].is_null());
+    for strategy in ["IPOnDemand", "IPIfNonMatch"] {
+        config["routing"] =
+            json!({"domainStrategy":strategy,"rules":[{"ip":["192.0.2.2"],"outboundTag":"other"}]});
+        config.as_object_mut().unwrap().remove("dns");
+        let missing = replay(&config);
+        assert_eq!(
+            missing["premises"]["dns"]["error"],
+            "resolver_not_configured"
+        );
+        assert!(missing["premises"]["dns"].get("resolved").is_none());
+        assert!(
+            !missing
+                .to_string()
+                .contains("lookup performed and returned")
+        );
+        config["dns"] = json!({"hosts":{"other.test":"192.0.2.1"}});
+        let empty = replay(&config);
+        assert_eq!(empty["premises"]["dns"]["resolved"], json!([]));
+        assert!(empty["premises"]["dns"]["error"].is_null());
+        config["dns"] =
+            json!({"hosts":{"domain:example.test":"192.0.2.1","app.example.test":"192.0.2.2"}});
+        for _ in 0..6 {
+            let hit = replay(&config);
+            assert_eq!(hit["premises"]["dns"]["resolved"], json!(["192.0.2.2"]));
+            assert_eq!(hit["decision"]["outbound"], "other");
+        }
+    }
+}
+
+#[test]
+fn explain_marks_only_reached_unknown_source_ports_as_assumed() {
+    let dir = TempDir::new("source-port");
+    let mut config = base_config();
+    config["routing"] =
+        json!({"rules":[{"port":"443","sourcePort":"12345","outboundTag":"other"}]});
+    config["outbounds"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"protocol":"blackhole","tag":"other"}));
+    let path = dir.write_json("test.json", &config);
+    let replay = |args: &[&str]| versioned(&path, args, "explain", 0, None);
+    let unknown = replay(&["explain", "--to", "example.test:443"]);
+    assert_eq!(unknown["certainty"], "assumption");
+    assert!(unknown["notes"].to_string().contains("--source"));
+    assert_eq!(unknown["decision"]["outbound"], "direct");
+    let known = replay(&[
+        "explain",
+        "--to",
+        "example.test:443",
+        "--source",
+        "127.0.0.1:12345",
+    ]);
+    assert_eq!(known["certainty"], "definitive");
+    assert_eq!(known["decision"]["outbound"], "other");
+    assert_eq!(
+        replay(&["explain", "--to", "example.test:80"])["certainty"],
+        "definitive"
+    );
+}
+
+#[test]
 fn management_v1_distinguishes_input_failures_across_commands() {
     let dir = TempDir::new("v1-errors");
     let missing = dir.path.join("absent.json");

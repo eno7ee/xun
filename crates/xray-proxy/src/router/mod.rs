@@ -1,7 +1,7 @@
 //! Routing engine for proxy traffic.
 
 use crate::config::{RoutingConfig, RoutingRule};
-use crate::dns::{DnsResolver, Families};
+use crate::dns::{DnsMiss, DnsResolver, Families};
 use crate::error::{ProxyError, ProxyResult};
 use crate::matcher::{
     DomainMatcher, GeoAssets, IpIndex, compile_domain_matcher, compile_ip_patterns,
@@ -319,10 +319,7 @@ pub(crate) struct RouteTrace {
     /// A second pass ran (IPIfNonMatch): the walk resolved the domain
     /// target and re-evaluated the IP rules.
     pub(crate) second_pass: bool,
-    /// The addresses the decision saw, when a lookup happened (`None` when
-    /// no rule required one; an attempted-but-empty lookup is `Some([])`,
-    /// simulated lookups included).
-    pub(crate) resolved: Option<Arc<[IpAddr]>>,
+    pub(crate) resolution: Option<Result<Arc<[IpAddr]>, DnsMiss>>,
 }
 
 /// The explain view of one rule: declared dimensions (evaluation order),
@@ -341,6 +338,10 @@ pub(crate) struct TraceVerdict {
 }
 
 impl TraceVerdict {
+    pub(crate) fn missed_source_port(&self) -> bool {
+        self.first_miss == Some(RuleDimension::SourcePort.name())
+    }
+
     fn unevaluated(index: usize, rule: &CompiledRule) -> Self {
         Self {
             index,
@@ -542,12 +543,6 @@ impl Router {
         self.domain_strategy
     }
 
-    /// Whether any rule declares IP patterns (explain premise: without it,
-    /// no resolution can affect the decision).
-    pub(crate) fn has_ip_rules(&self) -> bool {
-        self.has_ip_rules
-    }
-
     /// Direct outbound tags referenced by the routing rules, in rule order.
     pub fn referenced_outbound_tags(&self) -> Vec<String> {
         self.rules
@@ -635,7 +630,7 @@ impl Router {
         // On-demand (IPOnDemand) and pre-walk (IPIfNonMatch second pass)
         // resolution cache; `None` marks the lookup as not attempted. See
         // [`Self::resolve_target_ips`] for the caching contract.
-        let mut resolved: Option<Arc<[IpAddr]>> = None;
+        let mut resolved = None;
 
         let mut first_pass_hit: Option<RuleTarget> = None;
         for (index, rule) in self.rules.iter().enumerate() {
@@ -688,17 +683,11 @@ impl Router {
             None
         };
 
-        Self::trace_resolution(trace, &resolved);
+        if let Some(t) = trace {
+            t.resolution = resolved;
+        }
 
         hit.or_else(|| self.default_outbound.clone().map(RuleTarget::from))
-    }
-
-    /// Record what the walk resolved on the trace (lookup happened or was
-    /// simulated). Runs after both passes so the final cache state wins.
-    fn trace_resolution(trace: Option<&mut RouteTrace>, resolved: &Option<Arc<[IpAddr]>>) {
-        if let Some(t) = trace {
-            t.resolved = resolved.clone();
-        }
     }
 
     /// Check a rule against the routing context, reporting which dimension
@@ -719,7 +708,7 @@ impl Router {
         dns: Option<&DnsResolver>,
         domain: Option<&str>,
         allow_resolve: bool,
-        resolved: &mut Option<Arc<[IpAddr]>>,
+        resolved: &mut Option<Result<Arc<[IpAddr]>, DnsMiss>>,
     ) -> RuleEval {
         for dimension in RuleDimension::ALL {
             if !dimension.declared(rule) {
@@ -769,8 +758,7 @@ impl Router {
                             // Anywhere else a domain target carries no addresses
                             // (AsIs parity, or the first pass of IPIfNonMatch);
                             // the second pass resolved before its walk.
-                            let resolved_list = resolved.as_deref().unwrap_or(&[]);
-                            resolved_list.iter().any(|ip| index.contains(*ip))
+                            matches!(resolved, Some(Ok(ips)) if ips.iter().any(|ip| index.contains(*ip)))
                         }
                     }
                 }
@@ -791,7 +779,7 @@ impl Router {
 /// "no IPs", so IP rules never match them.
 async fn resolve_target_ips(
     address: &xray_vless::protocol::Address,
-    resolved: &mut Option<Arc<[IpAddr]>>,
+    resolved: &mut Option<Result<Arc<[IpAddr]>, DnsMiss>>,
     dns: Option<&DnsResolver>,
 ) {
     if resolved.is_some() {
@@ -800,8 +788,8 @@ async fn resolve_target_ips(
     let ips = match (dns, address.as_domain()) {
         // Routing lookups mirror ResolvableContext.GetTargetIPs: both
         // families, unlike the freedom dialer's prefer/fallback split.
-        (Some(dns), Some(domain)) => dns.query(domain, Families::BOTH).await,
-        _ => Arc::default(),
+        (Some(dns), Some(domain)) => dns.lookup(domain, Families::BOTH).await.map(|(ips, _)| ips),
+        _ => Err(DnsMiss::Empty),
     };
     *resolved = Some(ips);
 }

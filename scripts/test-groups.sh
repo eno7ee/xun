@@ -37,6 +37,12 @@ nextest_run_capture() {
     VERIFY_NEXTEST_FRAGMENT_SEQ="$nextest_fragment_seq"
     fragment="${VERIFY_RESULTS_DIR}/nextest-$$-${nextest_fragment_seq}.jsonl"
     NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run --message-format libtest-json-plus "$@" > "$fragment"
+  elif [ "${count_nextest:-0}" = 1 ]; then
+    nextest_rc=0
+    counts=$(python3 scripts/verify-local.py nextest "$@") || nextest_rc=$?
+    test_counts="${test_counts:-}${counts:-null}
+"
+    return "$nextest_rc"
   else
     cargo nextest run "$@"
   fi
@@ -55,7 +61,7 @@ run_nextest_fast_crate() {
   if [ "$fast_crate" = "$FAST_CRATE_EXCLUDE" ]; then
     nextest_run_capture --locked --no-tests=warn -p "$fast_crate" --bin xun \
       --test branding --test generation --test inspection --test cli_management \
-      --test status --test doctor || return 1
+      --test status --test doctor --test udp_datagram || return 1
     if [ "$(uname -s)" = Linux ]; then
       run_nextest_stress_soak || return 1
     fi
