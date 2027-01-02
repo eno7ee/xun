@@ -8,12 +8,7 @@
 //! bytes; X.509 semantics (algorithm OIDs, chain building) live in
 //! `xray-tls`, so this module stays free of them.
 
-use der::Decode;
-use ecdsa::der::Signature as EcdsaSignature;
-use ecdsa::signature::Verifier;
-use p256::NistP256;
 use p256::ecdsa::VerifyingKey as P256VerifyingKey;
-use p384::NistP384;
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
 use rsa::PublicKey as RsaPublicKey;
 use rsa::pkcs1::DecodeRsaPublicKey;
@@ -154,15 +149,15 @@ impl EcdsaVerifyingKey {
     pub fn verify(&self, message: &[u8], signature_der: &[u8]) -> CryptoResult<()> {
         match self {
             Self::P256(key) => {
-                let sig = EcdsaSignature::<NistP256>::from_der(signature_der)
+                let sig = p256::ecdsa::DerSignature::try_from(signature_der)
                     .map_err(|_| CryptoError::InvalidSignature)?;
-                key.verify(message, &sig)
+                p256::ecdsa::signature::Verifier::verify(key, message, &sig)
                     .map_err(|_| CryptoError::SignatureVerificationFailed)
             }
             Self::P384(key) => {
-                let sig = EcdsaSignature::<NistP384>::from_der(signature_der)
+                let sig = p384::ecdsa::DerSignature::try_from(signature_der)
                     .map_err(|_| CryptoError::InvalidSignature)?;
-                key.verify(message, &sig)
+                p384::ecdsa::signature::Verifier::verify(key, message, &sig)
                     .map_err(|_| CryptoError::SignatureVerificationFailed)
             }
         }

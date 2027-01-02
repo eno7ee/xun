@@ -16,8 +16,6 @@ ed25519-dalek.workspace = true
 rsa.workspace = true
 p256.workspace = true
 p384.workspace = true
-ecdsa.workspace = true
-der.workspace = true
 # Feature-only reference (crate itself arrives via aes-gcm): enables
 # `aes/zeroize` so AES round keys are wiped on drop.
 aes.workspace = true

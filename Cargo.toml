@@ -78,9 +78,8 @@ ml-dsa = { version = "0.1", features = ["zeroize"] }
 # X.509 证书解析与公钥验签
 x509-cert = { version = "0.2", default-features = false, features = ["std", "pem"] }
 rsa = { version = "0.10", features = ["pkcs1v15"] }
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
-ecdsa = { version = "0.16", default-features = false, features = ["verifying", "pkcs8", "der"] }
 pkcs8 = { version = "0.10", default-features = false, features = ["alloc"] }
 spki = { version = "0.7", default-features = false, features = ["alloc"] }
 der = { version = "0.7", default-features = false, features = ["alloc"] }
