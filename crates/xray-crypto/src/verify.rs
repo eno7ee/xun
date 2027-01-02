@@ -15,11 +15,12 @@ use p256::NistP256;
 use p256::ecdsa::VerifyingKey as P256VerifyingKey;
 use p384::NistP384;
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
-use rsa::RsaPublicKey;
+use rsa::PublicKey as RsaPublicKey;
 use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs1v15::VerifyingKey as Pkcs1v15VerifyingKey;
 use rsa::pss::VerifyingKey as PssVerifyingKey;
-use sha2::{Sha256, Sha384, Sha512};
+use rsa::sha2::{Sha256, Sha384, Sha512};
+use rsa::signature::Verifier as _;
 
 use crate::error::{CryptoError, CryptoResult};
 

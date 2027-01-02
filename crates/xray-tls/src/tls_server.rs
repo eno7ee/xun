@@ -535,7 +535,7 @@ fn signer_from_pkcs8(der: &[u8]) -> TlsResult<Arc<dyn CertificateSigner>> {
 fn rsa_signer_from_pkcs1(der: &[u8]) -> TlsResult<Arc<dyn CertificateSigner>> {
     use rsa::pkcs1::DecodeRsaPrivateKey;
 
-    let key = rsa::RsaPrivateKey::from_pkcs1_der(der)
+    let key = rsa::PrivateKey::from_pkcs1_der(der)
         .map_err(|e| TlsError::CertificateError(format!("invalid RSA private key: {e}")))?;
     Ok(rsa_pss_signer(key))
 }
@@ -544,14 +544,14 @@ fn rsa_signer_from_pkcs1(der: &[u8]) -> TlsResult<Arc<dyn CertificateSigner>> {
 fn rsa_signer_from_pkcs8(der: &[u8]) -> TlsResult<Arc<dyn CertificateSigner>> {
     use rsa::pkcs8::DecodePrivateKey;
 
-    let key = rsa::RsaPrivateKey::from_pkcs8_der(der)
+    let key = rsa::PrivateKey::from_pkcs8_der(der)
         .map_err(|e| TlsError::CertificateError(format!("invalid RSA private key: {e}")))?;
     Ok(rsa_pss_signer(key))
 }
 
-fn rsa_pss_signer(key: rsa::RsaPrivateKey) -> Arc<dyn CertificateSigner> {
+fn rsa_pss_signer(key: rsa::PrivateKey) -> Arc<dyn CertificateSigner> {
     Arc::new(RsaPssSigner {
-        key: rsa::pss::SigningKey::<sha2::Sha256>::new(key),
+        key: rsa::pss::SigningKey::<rsa::sha2::Sha256>::new(key),
     })
 }
 
@@ -590,7 +590,7 @@ fn ecdsa_signer_from_sec1(der: &[u8]) -> TlsResult<Arc<dyn CertificateSigner>> {
 
 /// An RSA-PSS (`rsa_pss_rsae_sha256`) signer.
 struct RsaPssSigner {
-    key: rsa::pss::SigningKey<sha2::Sha256>,
+    key: rsa::pss::SigningKey<rsa::sha2::Sha256>,
 }
 
 impl CertificateSigner for RsaPssSigner {
@@ -599,11 +599,11 @@ impl CertificateSigner for RsaPssSigner {
     }
 
     fn sign(&self, content: &[u8]) -> TlsResult<Vec<u8>> {
-        use rsa::signature::{RandomizedSigner, SignatureEncoding};
+        use rsa::signature::{SignatureEncoding, Signer};
 
         let signature = self
             .key
-            .try_sign_with_rng(&mut rand::rngs::OsRng, content)
+            .try_sign(content)
             .map_err(|e| TlsError::CryptoError(format!("RSA-PSS signing failed: {e}")))?;
         Ok(signature.to_vec())
     }
