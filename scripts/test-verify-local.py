@@ -208,7 +208,7 @@ case ",${STUB_FAIL:-}," in *",$name,"*) exit 1 ;; esac
         trace = self.trace.read_text()
         self.assertIn(
             "-p xray-bin --bin xun --test branding --test generation "
-            "--test inspection --test cli_management --test status --test doctor",
+            "--test inspection --test cli_management --test status --test doctor --test udp_datagram",
             trace,
         )
         self.assertIn("-p xray-bin --test stress_soak", trace)

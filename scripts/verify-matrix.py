@@ -354,6 +354,10 @@ FILE_SPECS = (
         {"vision": XUDP_VISION_TESTS, "core_to_rs": XUDP_CORE_TO_RS_TESTS},
     ),
     file_spec("xray-bin/tests/xhttp_interop.rs", XHTTP_TESTS),
+    file_spec(
+        "xray-bin/tests/udp_datagram.rs",
+        ("vless_udp_association_handles_fragments_adjacent_frames_and_zero_length",),
+    ),
     file_spec("xray-bin/tests/tls_interop.rs", TLS_TESTS),
     file_spec("xray-bin/tests/geo_real_assets.rs", GEO_REAL_TESTS),
     file_spec("xray-vless/tests/golden_vectors.rs", GOLDEN_TESTS),

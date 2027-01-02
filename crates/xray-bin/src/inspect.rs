@@ -713,6 +713,9 @@ fn analyze_parse_failure(error: serde_json::Error, raw: Option<&Value>, compat: 
 
 fn hint_for_message(message: &str) -> Option<String> {
     let lower = message.to_ascii_lowercase();
+    if lower.contains("log level") {
+        return Some(format!("supported: {}", crate::LOG_LEVELS.join(", ")));
+    }
     if lower.contains("allowinsecure") {
         return Some(
             "remove tlsSettings.allowInsecure (removed upstream); configure trusted certificates instead"

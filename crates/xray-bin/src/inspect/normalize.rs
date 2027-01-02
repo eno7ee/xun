@@ -20,15 +20,10 @@ pub(super) fn normalize_config(
         if matches!(root.get("shutdownGracePeriod"), None | Some(Value::Null)) {
             root.insert("shutdownGracePeriod".to_string(), json!(15));
         }
-        if let Some(log) = root.get_mut("log").and_then(Value::as_object_mut) {
-            let loglevel_default = matches!(log.get("loglevel"), None | Some(Value::Null))
-                || log
-                    .get("loglevel")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value.is_empty());
-            if loglevel_default {
-                log.insert("loglevel".to_string(), json!("warning"));
-            }
+        if let Some(log) = root.get_mut("log").and_then(Value::as_object_mut)
+            && let Ok(level) = config.effective_log_level()
+        {
+            log.insert("loglevel".to_string(), json!(level));
         }
         if let Some(dns) = root.get_mut("dns").and_then(Value::as_object_mut)
             && (matches!(dns.get("queryStrategy"), None | Some(Value::Null))

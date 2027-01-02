@@ -44,6 +44,25 @@ pub(crate) mod routing;
 mod schema;
 pub(crate) mod stream;
 
+/// Canonical log levels shared by configuration and CLI validation.
+pub const LOG_LEVELS: &[&str] = &["debug", "info", "warning", "error", "trace", "none"];
+
+/// Default log level shared by configuration and CLI defaults.
+pub const DEFAULT_LOG_LEVEL: &str = "warning";
+
+/// Normalize a configured or command-line log level.
+pub fn normalize_log_level(raw: &str) -> Result<&'static str, &'static str> {
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("warn") {
+        return Ok("warning");
+    }
+    LOG_LEVELS
+        .iter()
+        .copied()
+        .find(|level| level.eq_ignore_ascii_case(raw))
+        .ok_or("invalid log level in log.loglevel")
+}
+
 /// Main configuration structure.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Config {
@@ -97,6 +116,12 @@ pub struct Config {
 impl Config {
     /// Validate the configuration.
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_endpoints()?;
+        self.effective_log_level()?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_endpoints(&self) -> Result<(), &'static str> {
         if self.inbounds.is_empty() {
             return Err("At least one inbound is required");
         }
@@ -104,6 +129,11 @@ impl Config {
             return Err("At least one outbound is required");
         }
         Ok(())
+    }
+
+    /// Effective log level for a validated configuration.
+    pub fn effective_log_level(&self) -> Result<&'static str, &'static str> {
+        normalize_log_level(&self.log.loglevel)
     }
 
     /// Drain budget for a graceful shutdown: the configured
@@ -148,15 +178,23 @@ pub(crate) fn validate_inbound_tags<'a>(
 }
 
 /// Log configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogConfig {
-    /// Log level: debug, info, warning, error, none.
+    /// Log level: trace, debug, info, warning, error, none.
     #[serde(default = "default_log_level")]
     pub loglevel: String,
 }
 
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            loglevel: default_log_level(),
+        }
+    }
+}
+
 fn default_log_level() -> String {
-    "warning".to_string()
+    DEFAULT_LOG_LEVEL.to_string()
 }
 
 /// Control-plane API configuration.
@@ -170,4 +208,67 @@ pub struct ApiConfig {
     /// listener local-only or behind a trusted reverse proxy.
     #[serde(default)]
     pub token: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_level_normalization_accepts_shared_vocabulary_and_rejects_invalid_values() {
+        for (raw, expected) in [
+            ("trace", "trace"),
+            ("DEBUG", "debug"),
+            (" info ", "info"),
+            ("warning", "warning"),
+            ("warn", "warning"),
+            ("error", "error"),
+            ("none", "none"),
+            ("NONE", "none"),
+        ] {
+            assert_eq!(normalize_log_level(raw).unwrap(), expected, "{raw}");
+        }
+        for invalid in ["", "verbose", "off", "warning error"] {
+            assert!(normalize_log_level(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn config_validation_uses_the_canonical_log_level_default_and_vocabulary() {
+        let defaults = Config::default();
+        assert_eq!(defaults.log.loglevel, "warning");
+        assert_eq!(defaults.effective_log_level().unwrap(), "warning");
+
+        let valid = Config::from_json(
+            r#"{"inbounds":[{"protocol":"socks","port":0}],"outbounds":[{"protocol":"freedom"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(valid.log.loglevel, "warning");
+        assert!(valid.validate().is_ok());
+        assert!(valid.compile().is_ok());
+
+        for level in [
+            "trace", "debug", "info", "warning", "warn", "error", "none", "NONE",
+        ] {
+            let project = Config {
+                log: LogConfig {
+                    loglevel: level.to_string(),
+                },
+                ..valid.clone()
+            };
+            assert!(project.validate().is_ok(), "{level}");
+            assert!(project.compile().is_ok(), "{level}");
+        }
+
+        for invalid in ["", "verbose", "off"] {
+            let config = Config {
+                log: LogConfig {
+                    loglevel: invalid.to_string(),
+                },
+                ..valid.clone()
+            };
+            assert!(config.validate().is_err(), "{invalid}");
+            assert!(config.compile().is_err(), "{invalid}");
+        }
+    }
 }
